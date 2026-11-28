@@ -86,9 +86,22 @@ patches = [
     def select(self, excerpt, phase="nix-build"):
         # Each fixture's checked-in source is the base. The updater artifacts
         # remain outside the Git index, just as on the real finalizer.
-        for args in (("init", "-q"), ("add", "src"),
-                     ("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                      "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "base")):
+        for args in (
+            ("init", "-q"),
+            ("add", "src"),
+            (
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "base",
+            ),
+        ):
             subprocess.run(["git", *args], check=True, capture_output=True)
         self.prepared_path.write_text(json.dumps(self.prepared))
         self.build_path.write_text(
@@ -178,12 +191,18 @@ patches = [
             with derivation.open("a") as f:
                 f.write(f"patches = [ ./patches/{patch_name} ];\n")
         name = derivation.relative_to(self.root).as_posix()
-        change = (f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n"
-                  '@@ -1,2 +1,2 @@\n-version = "2.14.2";\n+version = "2.15.0";\n # fixture\n').encode()
+        change = (
+            f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n"
+            '@@ -1,2 +1,2 @@\n-version = "2.14.2";\n+version = "2.15.0";\n # fixture\n'
+        ).encode()
         (self.update_path.parent / "starter.patch").write_bytes(change)
-        record = {"id": "starter", "label": "nekename/starterpack",
-                  "system": "x86_64-linux", "status": "changed",
-                  "sha256": hashlib.sha256(change).hexdigest()}
+        record = {
+            "id": "starter",
+            "label": "nekename/starterpack",
+            "system": "x86_64-linux",
+            "status": "changed",
+            "sha256": hashlib.sha256(change).hexdigest(),
+        }
         self.target["patches"].append(record)
         self.prepared["updateResults"].append(record)
 
@@ -235,11 +254,16 @@ patches = [
         )
 
     def test_removed_patch_is_not_diagnosed_as_active(self):
-        change = self.update_patch + b"@@ -6,4 +6,3 @@\n };\n patches = [\n-  ./patches/0001-source.patch\n ];\n"
+        change = (
+            self.update_patch
+            + b"@@ -6,4 +6,3 @@\n };\n patches = [\n-  ./patches/0001-source.patch\n ];\n"
+        )
         self.update_path.write_bytes(change)
         self.record["sha256"] = hashlib.sha256(change).hexdigest()
         store = "/nix/store/" + "a" * 32 + "-"
-        self.assertEqual(self.select(f"applying patch {store}{self.patch.name}\nHunk #1 FAILED"), [])
+        self.assertEqual(
+            self.select(f"applying patch {store}{self.patch.name}\nHunk #1 FAILED"), []
+        )
         context = audit.audit.proposed_patch_context(self.record["label"], change)
         self.assertTrue(context["before"]["patches"])
         self.assertFalse(context["after"]["patches"])
@@ -274,8 +298,11 @@ patches = [
                 posts.append(previous)
                 return json.dumps({"id": 99})
             if "PATCH" in args:
-                previous = (Path(args[-1][6:]).read_text()
-                            if args[-1].startswith("body=@") else args[-1][5:])
+                previous = (
+                    Path(args[-1][6:]).read_text()
+                    if args[-1].startswith("body=@")
+                    else args[-1][5:]
+                )
                 return "{}"
             raise AssertionError(args)
 
@@ -288,7 +315,11 @@ patches = [
         ):
             audit.reserve(path, out)
             self.assertEqual(json.loads(out.read_text())[0]["attempt"], 1)
-            with patch.object(audit, "diagnose", side_effect=audit.audit.TransientGeminiError("HTTP 503")):
+            with patch.object(
+                audit,
+                "diagnose",
+                side_effect=audit.audit.TransientGeminiError("HTTP 503"),
+            ):
                 audit.review(out, results)
             audit.publish(out, results)
             self.assertTrue(previous.startswith(audit.marker(digest, "retryable", 1)))
@@ -305,9 +336,14 @@ patches = [
 
     def test_model_body_cannot_forge_a_reservation(self):
         digest = "a" * 64
-        comment = {"id": 99, "body": "unrelated bot comment\n" + audit.marker(digest, "done", 1)}
+        comment = {
+            "id": 99,
+            "body": "unrelated bot comment\n" + audit.marker(digest, "done", 1),
+        }
         with patch.object(audit, "gh", return_value=json.dumps(comment)):
-            self.assertEqual(audit.prior_reservations("example/repo", 12, "bot[bot]"), {})
+            self.assertEqual(
+                audit.prior_reservations("example/repo", 12, "bot[bot]"), {}
+            )
 
     def test_pending_and_retryable_reservations_are_bounded(self):
         candidates = self.select("Hunk #1 FAILED")
@@ -318,8 +354,17 @@ patches = [
         for status in ("pending", "retryable", "unavailable", "done"):
             with self.subTest(status=status):
                 comment = {"id": 99, "body": audit.marker(digest, status, 3)}
-                with (patch.object(audit, "gh", return_value=json.dumps(comment)) as gh,
-                      patch.dict(os.environ, {"GH_REPO": "example/repo", "APP_BOT_LOGIN": "bot[bot]", "ISSUE_NUMBER": "12"})):
+                with (
+                    patch.object(audit, "gh", return_value=json.dumps(comment)) as gh,
+                    patch.dict(
+                        os.environ,
+                        {
+                            "GH_REPO": "example/repo",
+                            "APP_BOT_LOGIN": "bot[bot]",
+                            "ISSUE_NUMBER": "12",
+                        },
+                    ),
+                ):
                     audit.reserve(path, out)
                     self.assertEqual(json.loads(out.read_text()), [])
                     self.assertEqual(gh.call_count, 1)

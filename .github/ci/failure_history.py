@@ -10,7 +10,9 @@ CURRENT_BEGIN = "<!-- nix-opendeck-current-diagnostics-begin -->"
 CURRENT_END = "<!-- nix-opendeck-current-diagnostics-end -->"
 ENTRY_BEGIN = "<!-- nix-opendeck-history-entry-begin -->"
 ENTRY_END = "<!-- nix-opendeck-history-entry-end -->"
-FINGERPRINT = re.compile(r"<!-- nix-opendeck-package-update-failures:([0-9a-f]{64}) -->")
+FINGERPRINT = re.compile(
+    r"<!-- nix-opendeck-package-update-failures:([0-9a-f]{64}) -->"
+)
 MAX_HISTORY_ENTRIES = 10
 MAX_HISTORY_CHARS = 22000
 
@@ -20,20 +22,27 @@ def normalise(text):
     text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(text))
     text = re.sub(r"/nix/store/[0-9a-z]{32}-", "/nix/store/<hash>-", text)
     text = re.sub(r"/(?:home|Users)/runner/work/_temp(?=/|$)", "$RUNNER_TEMP", text)
-    text = re.sub(r"/(?:private/)?tmp/nix-build-([^/\n]+?)-[0-9]+(?=/|$)",
-                  r"/tmp/nix-build-\1-<id>", text)
+    text = re.sub(
+        r"/(?:private/)?tmp/nix-build-([^/\n]+?)-[0-9]+(?=/|$)",
+        r"/tmp/nix-build-\1-<id>",
+        text,
+    )
     return text.replace("\r\n", "\n")
 
 
 def fingerprint(state):
     diagnostics = [
-        {key: normalise(item.get(key, ""))
-         for key in ("label", "system", "phase", "error", "excerpt")}
+        {
+            key: normalise(item.get(key, ""))
+            for key in ("label", "system", "phase", "error", "excerpt")
+        }
         for item in state.get("failureDiagnostics", [])
     ]
-    payload = {"failures": sorted(normalise(e) for e in state["packageFailures"]),
-               "diagnostics": sorted(diagnostics, key=lambda d: json.dumps(d, sort_keys=True)),
-               "packages": sorted(state["failedPackages"])}
+    payload = {
+        "failures": sorted(normalise(e) for e in state["packageFailures"]),
+        "diagnostics": sorted(diagnostics, key=lambda d: json.dumps(d, sort_keys=True)),
+        "packages": sorted(state["failedPackages"]),
+    }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -41,7 +50,9 @@ def blocks(body, begin, end):
     """Read exact machine-owned delimiters. Reject a malformed history."""
     starts = len(re.findall(r"(?m)^" + re.escape(begin) + r"$", body))
     ends = len(re.findall(r"(?m)^" + re.escape(end) + r"$", body))
-    values = re.findall(r"(?ms)^" + re.escape(begin) + r"\n(.*?)\n" + re.escape(end) + r"$", body)
+    values = re.findall(
+        r"(?ms)^" + re.escape(begin) + r"\n(.*?)\n" + re.escape(end) + r"$", body
+    )
     if starts != ends or starts != len(values):
         raise ValueError("Malformed failure history delimiters")
     return values
@@ -71,7 +82,12 @@ def history(previous_body, current_fingerprint):
 def render_history(entries):
     if not entries:
         return []
-    rows = ["", "<details>", f"<summary>Previous failures ({len(entries)})</summary>", ""]
+    rows = [
+        "",
+        "<details>",
+        f"<summary>Previous failures ({len(entries)})</summary>",
+        "",
+    ]
     for i, entry in enumerate(entries):
         if i:
             rows += ["", "---", ""]

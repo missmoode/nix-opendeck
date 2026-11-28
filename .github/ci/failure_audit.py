@@ -129,8 +129,11 @@ def find_reports(prepared, build_root):
 def select(prepared_file, update_root, build_root):
     prepared = read(prepared_file)
     records = {p["id"]: p for p in prepared["updateResults"]}
-    reports = [(target, report) for target, report in find_reports(prepared, build_root)
-               if report.get("status") == "failed" and report.get("phase") == "nix-build"]
+    reports = [
+        (target, report)
+        for target, report in find_reports(prepared, build_root)
+        if report.get("status") == "failed" and report.get("phase") == "nix-build"
+    ]
     participants = {p["id"] for target, _ in reports for p in target["patches"]}
     contexts = {}
     for record in prepared["updateResults"]:
@@ -150,8 +153,16 @@ def select(prepared_file, update_root, build_root):
             change = path.read_bytes()
             if hashlib.sha256(change).hexdigest() != record["sha256"]:
                 continue
-            contexts[record["id"]] = audit.proposed_patch_context(record["label"], change)
-        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+            contexts[record["id"]] = audit.proposed_patch_context(
+                record["label"], change
+            )
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            subprocess.CalledProcessError,
+        ):
             continue  # Do not guess when the verified proposal cannot be reconstructed.
     output = []
     for record in prepared["updateResults"]:
@@ -182,7 +193,10 @@ def select(prepared_file, update_root, build_root):
                 # downstream patch, not merely a generic patch failure.
                 if (
                     reason == "patch application"
-                    and (len(participating) > 1 or failed_store_patches(report["errorExcerpt"]))
+                    and (
+                        len(participating) > 1
+                        or failed_store_patches(report["errorExcerpt"])
+                    )
                     and not owns_failed_patch(report, target, record, contexts)
                 ):
                     continue
@@ -204,8 +218,10 @@ def select(prepared_file, update_root, build_root):
                 "sourceUpdateSha256": record["sha256"],
                 "buildSourceUpdates": deps,
                 "downstreamPatches": {
-                    key: {"patches": context[key]["patches"],
-                          "declarations": context[key]["declarations"]}
+                    key: {
+                        "patches": context[key]["patches"],
+                        "declarations": context[key]["declarations"],
+                    }
                     for key in ("before", "after")
                 },
             }
@@ -275,7 +291,8 @@ def prior_reservations(repository, number, bot_login):
     # gh emits one compact JSON string per bot-authored comment, across pages.
     # Only the FIRST line of each comment can contain machine-owned metadata.
     result = gh(
-        "api", "--paginate",
+        "api",
+        "--paginate",
         f"repos/{repository}/issues/{number}/comments?per_page=100",
         "--jq",
         f".[] | select(.user.login == {json.dumps(bot_login)}) | {{id, body}} | @json",
@@ -318,7 +335,10 @@ def reserve(candidates_file, output):
         previous = prior.get(digest)
         if previous:
             comment_id, status, attempt = previous
-            if status not in ("pending", "retryable") or attempt >= MAX_DIAGNOSIS_ATTEMPTS:
+            if (
+                status not in ("pending", "retryable")
+                or attempt >= MAX_DIAGNOSIS_ATTEMPTS
+            ):
                 continue
             attempt += 1
         else:
@@ -334,12 +354,26 @@ def reserve(candidates_file, output):
             ]
         )
         if comment_id is None:
-            comment = json.loads(gh("api", "-X", "POST",
-                f"repos/{repository}/issues/{number}/comments", "-f", f"body={body}"))
+            comment = json.loads(
+                gh(
+                    "api",
+                    "-X",
+                    "POST",
+                    f"repos/{repository}/issues/{number}/comments",
+                    "-f",
+                    f"body={body}",
+                )
+            )
             comment_id = comment["id"]
         else:
-            gh("api", "-X", "PATCH", f"repos/{repository}/issues/comments/{comment_id}",
-               "-f", f"body={body}")
+            gh(
+                "api",
+                "-X",
+                "PATCH",
+                f"repos/{repository}/issues/comments/{comment_id}",
+                "-f",
+                f"body={body}",
+            )
         item["comment_id"] = comment_id
         item["attempt"] = attempt
         reserved.append(item)
@@ -455,11 +489,14 @@ def publish(reservations_file, reviews_file):
         else:
             error = result.get("error", "audit step did not produce a report")
             body.append(f"**Diagnosis unavailable:** {audit.safe_model_text(error)}")
-        body += ["", (
-            f"Eligible for a later retry (workflow attempt {attempt}/{MAX_DIAGNOSIS_ATTEMPTS})."
-            if status == "retryable" else
-            "This exact update and downstream patch set will not be automatically re-analysed."
-        )]
+        body += [
+            "",
+            (
+                f"Eligible for a later retry (workflow attempt {attempt}/{MAX_DIAGNOSIS_ATTEMPTS})."
+                if status == "retryable"
+                else "This exact update and downstream patch set will not be automatically re-analysed."
+            ),
+        ]
         text = "\n".join(body)
         with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", suffix=".md"

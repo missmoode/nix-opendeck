@@ -259,8 +259,11 @@ def render_update_diagnostics(items, homepages=None, *, budget=46000):
         )
         summary = group["hint"] or str(item.get("error", "build failed"))
         header = [heading, f"Highlighted error: {safe_text(summary)}", ""]
-        footer = (["One representative excerpt shown; see each native job for full logs.", ""]
-                  if len(group["systems"]) > 1 else [])
+        footer = (
+            ["One representative excerpt shown; see each native job for full logs.", ""]
+            if len(group["systems"]) > 1
+            else []
+        )
         excerpt = (
             str(item.get("excerpt", "")).strip() or "No additional output captured."
         )
@@ -272,7 +275,7 @@ def render_update_diagnostics(items, homepages=None, *, budget=46000):
         if remaining - overhead < 100:
             lines.append("Additional excerpts omitted; consult the workflow logs.")
             break
-        excerpt = excerpt[-min(3500, remaining - overhead):]
+        excerpt = excerpt[-min(3500, remaining - overhead) :]
         remaining -= overhead + len(excerpt)
         lines.extend(header + ["```text", excerpt, "```", ""] + footer)
     return lines

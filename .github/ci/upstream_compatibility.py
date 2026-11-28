@@ -46,13 +46,21 @@ PATCH_LIST_RE = re.compile(r"^\s*patches\s*=\s*\[(.*?)\]\s*;", re.MULTILINE | re
 
 def git(*args, cwd=None, index_file=None, input=None):
     # Neither API credential belongs in Git or another child process.
-    env = {key: value for key, value in os.environ.items()
-           if key not in ("GEMINI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN")}
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in ("GEMINI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN")
+    }
     if index_file is not None:
         env["GIT_INDEX_FILE"] = str(index_file)
     p = subprocess.run(
-        ["git", *args], cwd=cwd, env=env, input=input,
-        capture_output=True, text=True, check=True
+        ["git", *args],
+        cwd=cwd,
+        env=env,
+        input=input,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     return p.stdout
 
@@ -101,9 +109,15 @@ def patch_snapshot(label, revision, *, index_file=None):
         try:
             patches[name.as_posix()] = read(name.as_posix())
         except subprocess.CalledProcessError:
-            raise ValueError(f"Referenced downstream patch is missing: {name}") from None
-    return {"path": path, "content": content, "patches": patches,
-            "declarations": PATCH_LIST_RE.findall(content)}
+            raise ValueError(
+                f"Referenced downstream patch is missing: {name}"
+            ) from None
+    return {
+        "path": path,
+        "content": content,
+        "patches": patches,
+        "declarations": PATCH_LIST_RE.findall(content),
+    }
 
 
 def patched(snapshot):
@@ -116,18 +130,31 @@ def patch_set_changed(before, after):
 
 def patch_changes(before, after):
     old, new = before["patches"], after["patches"]
-    return {name: ("Removed" if name not in new else "Added" if name not in old
-                   else "Modified" if old[name] != new[name] else "Retained")
-            for name in sorted(old.keys() | new.keys())}
+    return {
+        name: (
+            "Removed"
+            if name not in new
+            else "Added"
+            if name not in old
+            else "Modified"
+            if old[name] != new[name]
+            else "Retained"
+        )
+        for name in sorted(old.keys() | new.keys())
+    }
 
 
 def describe_patches(before, after):
     changes = patch_changes(before, after)
     if not changes:
-        raise ValueError("Package patches cannot be read from local patch files; manual review required")
-    rows = ["Base and proposed literal patch declarations (nonliteral patches may not be available):",
-            "BASE: " + repr(before["declarations"]),
-            "PROPOSED: " + repr(after["declarations"])]
+        raise ValueError(
+            "Package patches cannot be read from local patch files; manual review required"
+        )
+    rows = [
+        "Base and proposed literal patch declarations (nonliteral patches may not be available):",
+        "BASE: " + repr(before["declarations"]),
+        "PROPOSED: " + repr(after["declarations"]),
+    ]
     for name, change in changes.items():
         rows.append(f"=== {name} ({change}) ===")
         if name in before["patches"]:
@@ -308,12 +335,19 @@ def pr_bodies(routes_file, auto_file, review_file):
         for label, context in data["patchContexts"].items():
             changes = patch_changes(context["before"], context["after"])
             rows.append(f"- `{label}`:")
-            rows.extend(f"  - {change}: `{name}`" for name, change in changes.items()
-                        if change != "Retained")
+            rows.extend(
+                f"  - {change}: `{name}`"
+                for name, change in changes.items()
+                if change != "Retained"
+            )
             if not any(change != "Retained" for change in changes.values()):
-                rows.append("  - No literal patch additions, modifications or removals.")
+                rows.append(
+                    "  - No literal patch additions, modifications or removals."
+                )
             if context["before"]["declarations"] != context["after"]["declarations"]:
-                rows.append("  - Patch declaration changed; inspect the derivation diff.")
+                rows.append(
+                    "  - Patch declaration changed; inspect the derivation diff."
+                )
         rows += ["", f"[Updater validation run]({link})", ""]
         rows += [
             "",
@@ -489,7 +523,9 @@ def retry_delay(headers, attempt):
                 retry_at = parsedate_to_datetime(value)
                 if retry_at.tzinfo is None:
                     retry_at = retry_at.replace(tzinfo=timezone.utc)
-                delay = max(delay, (retry_at - datetime.now(timezone.utc)).total_seconds())
+                delay = max(
+                    delay, (retry_at - datetime.now(timezone.utc)).total_seconds()
+                )
         except (ValueError, OverflowError, TypeError):
             pass
     return delay
@@ -572,11 +608,15 @@ def read_targets(path):
         context = data["patchContexts"][label]
         for key, field in (("before", "from"), ("after", "to")):
             spec = context[key]
-            if (spec["path"] != package_dir(label) + "default.nix"
-                or version(spec["content"], spec["path"]) != target[field]):
+            if (
+                spec["path"] != package_dir(label) + "default.nix"
+                or version(spec["content"], spec["path"]) != target[field]
+            ):
                 raise ValueError("Audit target disagrees with patch snapshot")
         if not (patched(context["before"]) or patched(context["after"])):
-            raise ValueError(f"Audit target has no referenced downstream patches: {label}")
+            raise ValueError(
+                f"Audit target has no referenced downstream patches: {label}"
+            )
     return targets
 
 
@@ -604,9 +644,13 @@ def review(targets_file, output):
             patches = describe_patches(before, after)
             resolved = source_spec(after)
             if resolved != source_spec(before):
-                raise ValueError("Upstream source layout changed; manual review required")
+                raise ValueError(
+                    "Upstream source layout changed; manual review required"
+                )
             if old == new:
-                raise ValueError("Patch set changed without a version change; no reliable upstream version diff")
+                raise ValueError(
+                    "Patch set changed without a version change; no reliable upstream version diff"
+                )
             stat, diff = source_diff(resolved, old, new)
             prompt = make_prompt(label, resolved, old, new, stat, diff, patches)
             if len(prompt) > MAX_INPUT_CHARS:

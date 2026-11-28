@@ -119,8 +119,10 @@ src = fetchFromGitHub {{
         self.assertEqual(self.select_with_old_versions(), 1)
         self.assertIn(DESKTOP, self.routes()["reviewPackages"])
         self.assertNotIn(str(path), self.routes()["autoPaths"])
-        with patch.object(audit, "source_diff", return_value=("stat", "diff")), \
-             patch.object(audit, "ask_gemini", return_value="review") as gemini:
+        with (
+            patch.object(audit, "source_diff", return_value=("stat", "diff")),
+            patch.object(audit, "ask_gemini", return_value="review") as gemini,
+        ):
             audit.review(self.targets, "report.md")
         self.assertIn("(Removed)", gemini.call_args.args[0])
         self.assertIn("fixture patch", gemini.call_args.args[0])

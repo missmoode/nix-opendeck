@@ -289,11 +289,18 @@ class FinalizationTests(unittest.TestCase):
             with self.subTest(app_passed=app_passed):
                 self.build(app, status="success" if app_passed else "failed")
                 self.build(starter, status="failed" if app_passed else "success")
-                state = self.finalize([core, starter], changed, [starter], app_targets=[app])
+                state = self.finalize(
+                    [core, starter], changed, [starter], app_targets=[app]
+                )
                 self.assertFalse(state["ready"])
-                self.assertEqual(set(state["failedPackages"]), {core["label"], starter["label"]})
-                expected = ("opendeck-core: blocked by failed Starter Pack validation" if app_passed
-                            else "nekename/starterpack: blocked by failed OpenDeck bundle validation")
+                self.assertEqual(
+                    set(state["failedPackages"]), {core["label"], starter["label"]}
+                )
+                expected = (
+                    "opendeck-core: blocked by failed Starter Pack validation"
+                    if app_passed
+                    else "nekename/starterpack: blocked by failed OpenDeck bundle validation"
+                )
                 self.assertIn(expected, state["packageFailures"])
 
     def test_missing_build_report_blocks_all_changes(self):

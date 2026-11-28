@@ -640,12 +640,16 @@ def render_failure_issue(state_file, output, previous_body_file=None):
         # untrusted (including newlines and fake history/identity markers).
         prefix, separator, message = failure.partition(": ")
         if label is None:
-            lines.append(f"- {safe_text(prefix, 160)}{separator}{safe_text(message, 500)}")
+            lines.append(
+                f"- {safe_text(prefix, 160)}{separator}{safe_text(message, 500)}"
+            )
         else:
-            scope = prefix[len(label):]
+            scope = prefix[len(label) :]
             if not re.fullmatch(r"(?: \([A-Za-z0-9_-]+\))?", scope):
                 raise ValueError("Unexpected package failure prefix")
-            lines.append(f"- {package_label(label, homepages)}{scope}{separator}{safe_text(message, 500)}")
+            lines.append(
+                f"- {package_label(label, homepages)}{scope}{separator}{safe_text(message, 500)}"
+            )
     lines.extend(
         [
             "",
@@ -906,7 +910,9 @@ def main():
         "prepare": prepare,
         "build": build,
         "finalize": finalize,
-        "failure-issue": lambda a: render_failure_issue(a.state, a.output, a.previous_body),
+        "failure-issue": lambda a: render_failure_issue(
+            a.state, a.output, a.previous_body
+        ),
         "issue-status": lambda a: render_failure_status(
             a.state, a.previous_body, a.output
         ),
