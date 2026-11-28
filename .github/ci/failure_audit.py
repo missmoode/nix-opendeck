@@ -17,6 +17,10 @@ import tempfile
 import upstream_compatibility as audit
 
 MARKER_PREFIX = "nix-opendeck-failure-audit"
+MAX_DIAGNOSIS_ATTEMPTS = 3
+RESERVATION_MARKER = re.compile(
+    rf"<!-- {MARKER_PREFIX}:([0-9a-f]{{64}}):(pending|retryable|done|unavailable):([1-9][0-9]*) -->"
+)
 PATCH_FAILURE = re.compile(
     r"(?i)(?:hunk\s*#\d+\s*FAILED|(?:patch|applying patch).{0,90}(?:failed|does not apply)|"
     r"(?:failed|unable) to apply patch|can't find file to patch|cannot find file to patch)"
@@ -263,8 +267,38 @@ def issue_number():
     return matches[0]["number"]
 
 
-def marker(digest):
-    return f"<!-- {MARKER_PREFIX}:{digest} -->"
+def marker(digest, status="pending", attempt=1):
+    return f"<!-- {MARKER_PREFIX}:{digest}:{status}:{attempt} -->"
+
+
+def prior_reservations(repository, number, bot_login):
+    # gh emits one compact JSON string per bot-authored comment, across pages.
+    # Only the FIRST line of each comment can contain machine-owned metadata.
+    result = gh(
+        "api", "--paginate",
+        f"repos/{repository}/issues/{number}/comments?per_page=100",
+        "--jq",
+        f".[] | select(.user.login == {json.dumps(bot_login)}) | {{id, body}} | @json",
+    )
+    prior = {}
+    for line in result.split("\n"):
+        if not line:
+            continue
+        comment = json.loads(line)
+        first = comment["body"].splitlines()[0] if comment["body"] else ""
+        match = RESERVATION_MARKER.fullmatch(first)
+        if match is None:
+            if first.startswith(f"<!-- {MARKER_PREFIX}:"):
+                raise ValueError("Unrecognised diagnosis reservation marker")
+            continue
+        digest, status, attempt = match.groups()
+        if digest in prior:
+            raise ValueError("Duplicate bot diagnosis reservations")
+        comment_id = comment["id"]
+        if type(comment_id) is not int or comment_id <= 0:
+            raise ValueError("Invalid diagnosis comment identity")
+        prior[digest] = (comment_id, status, int(attempt))
+    return prior
 
 
 def reserve(candidates_file, output):
@@ -275,43 +309,42 @@ def reserve(candidates_file, output):
     repository = os.environ["GH_REPO"]
     bot_login = os.environ["APP_BOT_LOGIN"]
     number = issue_number()
-    # gh --paginate with --jq flattens all pages without holding a huge JSON
-    # response; only bot-authored markers may suppress new requests.
-    prior = gh(
-        "api",
-        "--paginate",
-        f"repos/{repository}/issues/{number}/comments?per_page=100",
-        "--jq",
-        f".[] | select(.user.login == {json.dumps(bot_login)}) | .body",
-    )
+    prior = prior_reservations(repository, number, bot_login)
     reserved = []
     for item in candidates:
-        if marker(item["fingerprint"]) in prior:
-            continue
+        digest = item["fingerprint"]
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("Invalid diagnosis fingerprint")
+        previous = prior.get(digest)
+        if previous:
+            comment_id, status, attempt = previous
+            if status not in ("pending", "retryable") or attempt >= MAX_DIAGNOSIS_ATTEMPTS:
+                continue
+            attempt += 1
+        else:
+            comment_id, attempt = None, 1
         body = "\n".join(
             [
-                marker(item["fingerprint"]),
+                marker(digest, "pending", attempt),
                 f"### Failure diagnosis: `{item['package']}` ({item['from']} → {item['to']})",
                 "",
                 f"Build evidence: {item['reason']} ({item['system']}).",
                 "",
-                "AI-assisted diagnosis requested. If unavailable, the same source and patches will "
-                "not be automatically submitted again; see the workflow logs for the original error.",
+                f"AI-assisted diagnosis requested (workflow attempt {attempt}/{MAX_DIAGNOSIS_ATTEMPTS}).",
             ]
         )
-        comment = json.loads(
-            gh(
-                "api",
-                "-X",
-                "POST",
-                f"repos/{repository}/issues/{number}/comments",
-                "-f",
-                f"body={body}",
-            )
-        )
-        item["comment_id"] = comment["id"]
+        if comment_id is None:
+            comment = json.loads(gh("api", "-X", "POST",
+                f"repos/{repository}/issues/{number}/comments", "-f", f"body={body}"))
+            comment_id = comment["id"]
+        else:
+            gh("api", "-X", "PATCH", f"repos/{repository}/issues/comments/{comment_id}",
+               "-f", f"body={body}")
+        item["comment_id"] = comment_id
+        item["attempt"] = attempt
         reserved.append(item)
-        prior += "\n" + marker(item["fingerprint"])
+        # Don't submit a duplicate fingerprint in this same workflow.
+        prior[digest] = (comment_id, "pending", MAX_DIAGNOSIS_ATTEMPTS)
         # Record each reservation immediately. If a later request fails, earlier
         # reservations are still available to the publish step.
         write(output, reserved)
@@ -376,6 +409,8 @@ def review(reservations_file, output):
     for item in read(reservations_file):
         try:
             result = {"review": diagnose(item)}
+        except audit.TransientGeminiError as error:
+            result = {"error": str(error), "retryable": True}
         except (
             OSError,
             ValueError,
@@ -398,8 +433,16 @@ def publish(reservations_file, reviews_file):
             f"### Failure diagnosis: `{item['package']}` "
             f"({item['from']} → {item['to']})"
         )
+        attempt = item["attempt"]
+        retryable = bool(result.get("retryable")) or not result
+        if result.get("review"):
+            status = "done"
+        elif retryable and attempt < MAX_DIAGNOSIS_ATTEMPTS:
+            status = "retryable"
+        else:
+            status = "unavailable"
         body = [
-            marker(item["fingerprint"]),
+            marker(item["fingerprint"], status, attempt),
             heading,
             "",
             f"Evidence: {item['reason']} on `{item['system']}`.",
@@ -408,14 +451,15 @@ def publish(reservations_file, reviews_file):
             "",
         ]
         if result.get("review"):
-            body.append(result["review"].replace("@", "@\u200b"))
+            body.append(audit.safe_model_text(result["review"]))
         else:
             error = result.get("error", "audit step did not produce a report")
-            body.append(f"**Diagnosis unavailable:** {error.replace('@', '@\u200b')}")
-        body += [
-            "",
-            "This exact update and downstream patch set will not be automatically re-analysed.",
-        ]
+            body.append(f"**Diagnosis unavailable:** {audit.safe_model_text(error)}")
+        body += ["", (
+            f"Eligible for a later retry (workflow attempt {attempt}/{MAX_DIAGNOSIS_ATTEMPTS})."
+            if status == "retryable" else
+            "This exact update and downstream patch set will not be automatically re-analysed."
+        )]
         text = "\n".join(body)
         with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", suffix=".md"

@@ -212,6 +212,7 @@ class FinalizationTests(unittest.TestCase):
         errors=(),
         base_unchanged=True,
         nix_fails=False,
+        app_targets=(),
     ):
         package_updates.save(self.plan, {"packages": packages})
         package_updates.save(
@@ -220,7 +221,7 @@ class FinalizationTests(unittest.TestCase):
                 "updateResults": results,
                 "errors": list(errors),
                 "plugins": list(targets),
-                "opendeck": [],
+                "opendeck": list(app_targets),
             },
         )
         args = SimpleNamespace(
@@ -278,6 +279,22 @@ class FinalizationTests(unittest.TestCase):
         self.assertFalse(state["ready"])
         self.assertFalse(state["infrastructureFailure"])
         self.assertIn("compilation failed", " ".join(state["packageFailures"]))
+
+    def test_combined_bundle_reports_failed_and_blocked_packages(self):
+        core = self.alpha | {"id": "core", "label": "opendeck-core"}
+        starter = self.beta | {"id": "starter", "label": "nekename/starterpack"}
+        app = core | {"id": "opendeck", "label": "opendeck"}
+        changed = [self.changed(core), self.changed(starter)]
+        for app_passed in (False, True):
+            with self.subTest(app_passed=app_passed):
+                self.build(app, status="success" if app_passed else "failed")
+                self.build(starter, status="failed" if app_passed else "success")
+                state = self.finalize([core, starter], changed, [starter], app_targets=[app])
+                self.assertFalse(state["ready"])
+                self.assertEqual(set(state["failedPackages"]), {core["label"], starter["label"]})
+                expected = ("opendeck-core: blocked by failed Starter Pack validation" if app_passed
+                            else "nekename/starterpack: blocked by failed OpenDeck bundle validation")
+                self.assertIn(expected, state["packageFailures"])
 
     def test_missing_build_report_blocks_all_changes(self):
         changed = self.changed(self.alpha)

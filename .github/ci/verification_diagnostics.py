@@ -30,6 +30,7 @@ PATTERNS = (
     re.compile(r"\bHunk #\d+ FAILED\b.{0,180}", re.I),
     re.compile(r"\berror\[E\d+\]: .{1,230}", re.I),
     re.compile(r"\bfatal error: .{1,220}", re.I),
+    re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception): .{1,230}"),
     re.compile(
         r"\berror: (?!Cannot build|failed to run custom build command).{1,230}", re.I
     ),
@@ -230,7 +231,7 @@ def render_job_failures(jobs, repo, run_id, fetch_annotations):
     return "\n".join(lines)
 
 
-def render_update_diagnostics(items, homepages=None):
+def render_update_diagnostics(items, homepages=None, *, budget=46000):
     """Compact an updater issue's excerpts without conflating unknown failures."""
     homepages = homepages or {}
     grouped = OrderedDict()
@@ -245,7 +246,7 @@ def render_update_diagnostics(items, homepages=None):
         if item["system"] not in group["systems"]:
             group["systems"].append(item["system"])
     lines = []
-    remaining = 46000
+    remaining = budget
     for group in grouped.values():
         if remaining <= 0:
             lines.append("Additional excerpts omitted; consult the workflow logs.")
@@ -257,21 +258,23 @@ def render_update_diagnostics(items, homepages=None):
             f"({safe_text(systems, 160)}, {safe_text(item['phase'], 80)})"
         )
         summary = group["hint"] or str(item.get("error", "build failed"))
-        lines.extend([heading, f"Highlighted error: {safe_text(summary)}", ""])
+        header = [heading, f"Highlighted error: {safe_text(summary)}", ""]
+        footer = (["One representative excerpt shown; see each native job for full logs.", ""]
+                  if len(group["systems"]) > 1 else [])
         excerpt = (
             str(item.get("excerpt", "")).strip() or "No additional output captured."
         )
-        excerpt = excerpt.replace("```", "[code fence]").replace("@", "@\u200b")
-        excerpt = excerpt[-min(3500, remaining) :]
-        remaining -= len(excerpt)
-        lines.extend(["```text", excerpt, "```", ""])
-        if len(group["systems"]) > 1:
-            lines.extend(
-                [
-                    "One representative excerpt shown; see each native job for full logs.",
-                    "",
-                ]
-            )
+        # A log must not be able to escape the fence or spoof hidden issue
+        # metadata. Keep the original complete log on Actions.
+        excerpt = re.sub(r"`{3,}", "[code fence]", excerpt)
+        excerpt = excerpt.replace("<!--", "[html comment]").replace("@", "@\u200b")
+        overhead = len("\n".join(header + ["```text", "", "```", ""] + footer)) + 1
+        if remaining - overhead < 100:
+            lines.append("Additional excerpts omitted; consult the workflow logs.")
+            break
+        excerpt = excerpt[-min(3500, remaining - overhead):]
+        remaining -= overhead + len(excerpt)
+        lines.extend(header + ["```text", excerpt, "```", ""] + footer)
     return lines
 
 

@@ -12,6 +12,10 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import random
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -466,6 +470,61 @@ not a runtime test. Keep the report under 900 words.
 """
 
 
+class TransientGeminiError(RuntimeError):
+    """The same request may succeed after bounded backoff."""
+
+
+GEMINI_RETRY_CODES = {408, 429, 500, 502, 503, 504}
+GEMINI_MAX_ATTEMPTS = 3
+
+
+def retry_delay(headers, attempt):
+    delay = (15, 45)[min(attempt, 1)] + random.uniform(0, 3)
+    value = headers.get("Retry-After") if headers else None
+    if value:
+        try:
+            if value.isdigit():
+                delay = max(delay, int(value))
+            else:
+                retry_at = parsedate_to_datetime(value)
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                delay = max(delay, (retry_at - datetime.now(timezone.utc)).total_seconds())
+        except (ValueError, OverflowError, TypeError):
+            pass
+    return delay
+
+
+def gemini_response(request):
+    for attempt in range(GEMINI_MAX_ATTEMPTS):
+        headers = None
+        try:
+            with urlopen(request, timeout=120) as response:
+                return json.load(response)
+        except HTTPError as error:
+            code = error.code
+            headers = error.headers
+            error.close()
+            # Never read or print response bodies; they may contain prompt data.
+            message = f"Gemini API returned HTTP {code}"
+            if code not in GEMINI_RETRY_CODES:
+                raise RuntimeError(message) from None
+        except (URLError, TimeoutError) as error:
+            message = f"Gemini API connection failed ({type(error).__name__})"
+        if attempt + 1 == GEMINI_MAX_ATTEMPTS:
+            raise TransientGeminiError(message) from None
+        delay = retry_delay(headers, attempt)
+        if delay > 60:
+            # Do not ignore a longer server-requested backoff or exceed the
+            # workflow's budget: leave the request for a later scheduled run.
+            raise TransientGeminiError(message + " (long retry delay)") from None
+        time.sleep(delay)
+
+
+def safe_model_text(text):
+    return text.replace("@", "@\u200b").replace("<!--", "&lt;!--")
+
+
 def ask_gemini(prompt):
     key = os.environ.get("GEMINI_API_KEY", "")
     if not key:
@@ -479,21 +538,11 @@ def ask_gemini(prompt):
         url,
         data=json.dumps(payload).encode(),
         method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": key,
-        },
+        headers={"Content-Type": "application/json"},
     )
-    try:
-        with urlopen(req, timeout=180) as res:
-            data = json.load(res)
-    except HTTPError as e:
-        # Do not print response bodies: service error bodies may contain prompt data.
-        raise RuntimeError(f"Gemini API returned HTTP {e.code}") from None
-    except (URLError, TimeoutError) as e:
-        raise RuntimeError(
-            f"Gemini API connection failed ({type(e).__name__})"
-        ) from None
+    # urllib must not forward the API key on a redirect to a different URL.
+    req.add_unredirected_header("x-goog-api-key", key)
+    data = gemini_response(req)
     candidates = data.get("candidates") or []
     if not candidates:
         raise RuntimeError("Gemini API returned no review candidates")
@@ -566,8 +615,8 @@ def review(targets_file, output):
                     f"({len(prompt)} > {MAX_INPUT_CHARS} characters); no partial review was attempted"
                 )
             text = ask_gemini(prompt)
-            # Avoid involuntary mentions in bot-authored comments.
-            report += [text.replace("@", "@\u200b"), ""]
+            # Model output is untrusted; it cannot create hidden bot markers.
+            report += [safe_model_text(text), ""]
         except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as e:
             # We do not hide a missing/unavailable review as a pass.
             report += [

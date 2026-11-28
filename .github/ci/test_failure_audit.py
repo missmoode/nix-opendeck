@@ -251,11 +251,13 @@ patches = [
             ):
                 self.assertEqual(audit.issue_number(), 123)
 
-    def test_reserve_only_once_for_bot_authored_markers(self):
+    def test_retryable_reservation_reuses_comment_and_success_is_terminal(self):
         candidates = self.select("Hunk #1 FAILED")
         path = self.root / "candidates.json"
         out = self.root / "reserved.json"
+        results = self.root / "reviews.json"
         path.write_text(json.dumps(candidates))
+        digest = candidates[0]["fingerprint"]
         previous = ""
         posts = []
 
@@ -266,12 +268,15 @@ patches = [
                     [{"number": 12, "title": "Automated package update failures"}]
                 )
             if "--paginate" in args:
-                return previous
+                return json.dumps({"id": 99, "body": previous}) if previous else ""
             if "POST" in args:
-                body = args[-1][5:]
-                posts.append(body)
-                previous = body
+                previous = args[-1][5:]
+                posts.append(previous)
                 return json.dumps({"id": 99})
+            if "PATCH" in args:
+                previous = (Path(args[-1][6:]).read_text()
+                            if args[-1].startswith("body=@") else args[-1][5:])
+                return "{}"
             raise AssertionError(args)
 
         with (
@@ -282,14 +287,46 @@ patches = [
             ),
         ):
             audit.reserve(path, out)
-            self.assertEqual(len(json.loads(out.read_text())), 1)
+            self.assertEqual(json.loads(out.read_text())[0]["attempt"], 1)
+            with patch.object(audit, "diagnose", side_effect=audit.audit.TransientGeminiError("HTTP 503")):
+                audit.review(out, results)
+            audit.publish(out, results)
+            self.assertTrue(previous.startswith(audit.marker(digest, "retryable", 1)))
+            audit.reserve(path, out)
+            item = json.loads(out.read_text())[0]
+            self.assertEqual((item["comment_id"], item["attempt"]), (99, 2))
+            with patch.object(audit, "diagnose", return_value="review"):
+                audit.review(out, results)
+            audit.publish(out, results)
+            self.assertTrue(previous.startswith(audit.marker(digest, "done", 2)))
             audit.reserve(path, out)
             self.assertEqual(json.loads(out.read_text()), [])
         self.assertEqual(len(posts), 1)
 
+    def test_model_body_cannot_forge_a_reservation(self):
+        digest = "a" * 64
+        comment = {"id": 99, "body": "unrelated bot comment\n" + audit.marker(digest, "done", 1)}
+        with patch.object(audit, "gh", return_value=json.dumps(comment)):
+            self.assertEqual(audit.prior_reservations("example/repo", 12, "bot[bot]"), {})
+
+    def test_pending_and_retryable_reservations_are_bounded(self):
+        candidates = self.select("Hunk #1 FAILED")
+        path = self.root / "candidates.json"
+        out = self.root / "reserved.json"
+        path.write_text(json.dumps(candidates))
+        digest = candidates[0]["fingerprint"]
+        for status in ("pending", "retryable", "unavailable", "done"):
+            with self.subTest(status=status):
+                comment = {"id": 99, "body": audit.marker(digest, status, 3)}
+                with (patch.object(audit, "gh", return_value=json.dumps(comment)) as gh,
+                      patch.dict(os.environ, {"GH_REPO": "example/repo", "APP_BOT_LOGIN": "bot[bot]", "ISSUE_NUMBER": "12"})):
+                    audit.reserve(path, out)
+                    self.assertEqual(json.loads(out.read_text()), [])
+                    self.assertEqual(gh.call_count, 1)
+
     def test_partial_reservations_can_be_published_after_later_failure(self):
         first = self.select("Hunk #1 FAILED")[0]
-        second = first | {"fingerprint": "different-fingerprint"}
+        second = first | {"fingerprint": "f" * 64}
         candidates = self.root / "candidates.json"
         reservations = self.root / "reservations.json"
         candidates.write_text(json.dumps([first, second]))

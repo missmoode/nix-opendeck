@@ -16,7 +16,8 @@ import re
 import subprocess
 import sys
 
-from verification_diagnostics import package_label, render_update_diagnostics
+from verification_diagnostics import package_label, render_update_diagnostics, safe_text
+import failure_history
 
 SYSTEM_PREFERENCE = ("x86_64-linux", "aarch64-linux", "aarch64-darwin")
 
@@ -362,7 +363,10 @@ def update_platform_deps(target, output):
         raise ValueError("platform updater did not produce a single store path")
     edits_file = output.with_suffix(".edits.json")
     edits_file.parent.mkdir(parents=True, exist_ok=True)
-    run(script, attr, str(edits_file))
+    command = (script, attr, str(edits_file))
+    code, excerpt = logged_build(*command)
+    if code:
+        raise subprocess.CalledProcessError(code, command, output=excerpt)
     edits = load(edits_file)
     if not isinstance(edits, list):
         raise ValueError("platform updater must return a JSON list of source edits")
@@ -604,14 +608,13 @@ def render_failure_status(state_file, previous_body_file, output):
     Path(output).write_text("\n".join(lines) + "\n")
 
 
-def render_failure_issue(state_file, output):
+def render_failure_issue(state_file, output, previous_body_file=None):
     state = load(state_file)
     diagnostics = state.get("failureDiagnostics", [])
     homepages = state.get("packageHomepages", {})
-    payload = {"failures": sorted(state["packageFailures"]), "diagnostics": diagnostics}
-    fingerprint = hashlib.sha256(
-        json.dumps(payload, sort_keys=True).encode()
-    ).hexdigest()
+    fingerprint = failure_history.fingerprint(state)
+    previous = Path(previous_body_file).read_text() if previous_body_file else ""
+    entries = failure_history.history(previous, fingerprint)
     labels = base64.urlsafe_b64encode(
         json.dumps(sorted(state["failedPackages"])).encode()
     ).decode()
@@ -633,11 +636,16 @@ def render_failure_issue(state_file, output):
             ),
             None,
         )
+        # Only the known label/system prefix is structural. Error text is
+        # untrusted (including newlines and fake history/identity markers).
+        prefix, separator, message = failure.partition(": ")
         if label is None:
-            lines.append(f"- {failure.replace('@', '@​')}")
+            lines.append(f"- {safe_text(prefix, 160)}{separator}{safe_text(message, 500)}")
         else:
-            suffix = failure[len(label) :].replace("@", "@\u200b")
-            lines.append(f"- {package_label(label, homepages)}{suffix}")
+            scope = prefix[len(label):]
+            if not re.fullmatch(r"(?: \([A-Za-z0-9_-]+\))?", scope):
+                raise ValueError("Unexpected package failure prefix")
+            lines.append(f"- {package_label(label, homepages)}{scope}{separator}{safe_text(message, 500)}")
     lines.extend(
         [
             "",
@@ -670,6 +678,7 @@ def render_failure_issue(state_file, output):
             "as superseded; the scheduled updater still checks upstream.",
         ]
     )
+    lines += failure_history.render_history(entries)
     lines.extend(
         [
             "",
@@ -677,14 +686,27 @@ def render_failure_issue(state_file, output):
             "",
             "The complete build output remains in the linked workflow logs.",
             "",
+            failure_history.CURRENT_BEGIN,
+            failure_history.recorded_at(),
+            "",
         ]
     )
-    lines.extend(render_update_diagnostics(diagnostics, homepages))
+    lines.extend(render_update_diagnostics(diagnostics, homepages, budget=16000))
     lines.append(
         f"[Workflow run]({os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/"
         f"{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')})"
     )
-    Path(output).write_text("\n".join(lines) + "\n")
+    lines.append(failure_history.CURRENT_END)
+    body = "\n".join(lines) + "\n"
+    if len(body) > 60000:
+        # Keep the newest current evidence rather than silently cutting a fence
+        # or metadata delimiter. This should require an unusually large catalogue.
+        if entries:
+            history_lines = failure_history.render_history(entries)
+            body = body.replace("\n".join(history_lines), "", 1)
+        if len(body) > 60000:
+            raise ValueError("Failure issue exceeds safe body size")
+    Path(output).write_text(body)
 
 
 def finalize(args):
@@ -739,7 +761,13 @@ def finalize(args):
             accepted.append(pkg)
         else:
             failed_packages.add(pkg["label"])
-            rejected.append(f"{pkg['label']}: one or more native builds failed")
+            if pkg["label"] == "nekename/starterpack" and plugin_ok and not app_ok:
+                reason = "blocked by failed OpenDeck bundle validation"
+            elif pkg["label"] == "opendeck-core" and app_ok and not app_group_ok:
+                reason = "blocked by failed Starter Pack validation"
+            else:
+                reason = "one or more native builds failed"
+            rejected.append(f"{pkg['label']}: {reason}")
 
     # A known updater/build failure is not a reason to reject other packages.
     # An incomplete report or obsolete base IS: we cannot validate the set.
@@ -866,6 +894,7 @@ def main():
     i = commands.add_parser("failure-issue")
     i.add_argument("--state", required=True)
     i.add_argument("--output", required=True)
+    i.add_argument("--previous-body")
     s = commands.add_parser("issue-status")
     s.add_argument("--state", required=True)
     s.add_argument("--previous-body", required=True)
@@ -877,7 +906,7 @@ def main():
         "prepare": prepare,
         "build": build,
         "finalize": finalize,
-        "failure-issue": lambda a: render_failure_issue(a.state, a.output),
+        "failure-issue": lambda a: render_failure_issue(a.state, a.output, a.previous_body),
         "issue-status": lambda a: render_failure_status(
             a.state, a.previous_body, a.output
         ),

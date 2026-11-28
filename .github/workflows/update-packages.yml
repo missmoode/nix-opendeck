@@ -574,6 +574,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           UPDATE_MAINTAINERS: ${{ vars.UPDATE_MAINTAINERS }}
+          BASE_SHA: ${{ needs.discover.outputs.base_sha }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           set -euo pipefail
@@ -592,7 +593,13 @@ jobs:
 
           if jq -e '.packageFailures | length > 0' "$state" > /dev/null; then
             body="$RUNNER_TEMP/package-update-issue.md"
-            python3 .github/ci/package_updates.py failure-issue --state "$state" --output "$body"
+            previous_args=()
+            if [[ -n "$number" ]]; then
+              previous_body="$RUNNER_TEMP/package-update-previous-issue.md"
+              gh issue view "$number" --json body --jq .body > "$previous_body"
+              previous_args=(--previous-body "$previous_body")
+            fi
+            python3 .github/ci/package_updates.py failure-issue --state "$state" --output "$body" "${previous_args[@]}"
             marker=$(head -n 1 "$body")
 
             if [[ -z "$number" ]]; then
@@ -602,9 +609,7 @@ jobs:
                 --label "updates,automatically generated,automated failure report")
               number=${created##*/}
             else
-              previous_body="$RUNNER_TEMP/package-update-previous-issue.md"
-              gh issue view "$number" --json body --jq .body > "$previous_body"
-              existing_body=$(cat "$previous_body")
+              previous_marker=$(head -n 1 "$previous_body")
               status_comment="$RUNNER_TEMP/package-update-status.md"
               python3 .github/ci/package_updates.py issue-status \
                 --state "$state" --previous-body "$previous_body" --output "$status_comment"
@@ -613,7 +618,7 @@ jobs:
               if [[ -s "$status_comment" ]]; then
                 gh issue comment "$number" --body-file "$status_comment"
               fi
-              if [[ "$existing_body" != *"$marker"* ]]; then
+              if [[ -s "$status_comment" || "$previous_marker" != "$marker" ]]; then
                 gh issue edit "$number" --body-file "$body"
               fi
             fi
