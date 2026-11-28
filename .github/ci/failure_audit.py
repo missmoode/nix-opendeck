@@ -83,6 +83,46 @@ def relevant_failure(report, changed_paths):
     return None
 
 
+def failed_store_patches(excerpt):
+    """Associate failed hunks with the active Nix patch in the same log stream."""
+    active = {}
+    failed = set()
+    for line in excerpt.splitlines():
+        # Nix prints both live `package> ...` lines and a replay of the
+        # builder's last log lines prefixed with `>`. Keep those separate.
+        prefix = re.match(r"^\s*([\w.+-]*)>\s*", line)
+        stream = prefix.group(1) if prefix else None
+        message = line[prefix.end() :].strip() if prefix else line.strip()
+        if re.match(r"Last \d+ log lines:", message):
+            active.pop("", None)
+        elif message.startswith("Running phase:"):
+            active.pop(stream, None)
+        elif message.startswith("applying patch "):
+            match = re.fullmatch(
+                r"applying patch /nix/store/[a-z0-9]{32}-([^/\s]+)", message
+            )
+            active[stream] = match.group(1) if match else None
+        elif re.match(r"Hunk\s*#\d+\s*FAILED\b", message, re.I) and active.get(stream):
+            failed.add(active[stream])
+    return failed
+
+
+def owns_failed_patch(report, target, record):
+    """Require a named patch owned by exactly one participating package."""
+    names = failed_store_patches(report["errorExcerpt"])
+    if not names:
+        return False
+    owners = {name: set() for name in names}
+    for participant in target["patches"]:
+        spec = audit.package_spec(participant["label"])
+        if spec is None:
+            continue
+        for path in audit.patch_files(spec):
+            if path.name in owners:
+                owners[path.name].add(participant["id"])
+    return any(ids == {record["id"]} for ids in owners.values())
+
+
 def find_reports(prepared, build_root):
     for target in prepared.get("plugins", []) + prepared.get("opendeck", []):
         location = (
@@ -134,9 +174,13 @@ def select(prepared_file, update_root, build_root):
                 if record["id"] not in participating:
                     continue
                 reason = relevant_failure(report, paths)
-                # A generic patch-application failure in a combined Core +
-                # Starter Pack build cannot be attributed to either package.
-                if reason == "patch application" and len(participating) > 1:
+                # Combined builds require evidence identifying the failed
+                # downstream patch, not merely a generic patch failure.
+                if (
+                    reason == "patch application"
+                    and len(participating) > 1
+                    and not owns_failed_patch(report, target, record)
+                ):
                     continue
                 if reason:
                     matches.append((target, report, reason))

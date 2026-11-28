@@ -159,6 +159,70 @@ patches = [
         self.target["patches"].append(companion)
         self.assertEqual(self.select("Hunk #1 FAILED"), [])
 
+    def add_starter_companion(self, patch_name=None):
+        derivation = self.root / "src/packages/plugins/nekename/starterpack/default.nix"
+        derivation.parent.mkdir(parents=True)
+        derivation.write_text('version = "2.14.2";\n')
+        if patch_name:
+            path = derivation.parent / "patches" / patch_name
+            path.parent.mkdir()
+            path.write_text(self.patch.read_text())
+            derivation.write_text(f"patches = [ ./patches/{patch_name} ];\n")
+        self.target["patches"].append(
+            {
+                "id": "starter",
+                "label": "nekename/starterpack",
+                "sha256": "c" * 64,
+            }
+        )
+
+    def test_combined_sources_select_named_failed_patch(self):
+        self.add_starter_companion()
+        store = "/nix/store/" + "a" * 32 + "-"
+        for prefix in ("opendeck-core> ", "       > ", ""):
+            with self.subTest(prefix=prefix):
+                selected = self.select(
+                    "\n".join(
+                        prefix + line
+                        for line in (
+                            f"applying patch {store}earlier.patch",
+                            "Hunk #1 succeeded at 12 with fuzz 1.",
+                            f"applying patch {store}{self.patch.name}",
+                            "patching file src-tauri/src/encoder_layouts.rs",
+                            "Hunk #2 FAILED at 387.",
+                        )
+                    )
+                )
+                self.assertEqual([item["package"] for item in selected], [self.label])
+                self.assertEqual(selected[0]["reason"], "patch application")
+
+    def test_combined_sources_do_not_attribute_earlier_or_other_stream_patch(self):
+        self.add_starter_companion("starter.patch")
+        store = "/nix/store/" + "a" * 32 + "-"
+        for excerpt in (
+            f"opendeck-core> applying patch {store}{self.patch.name}\n"
+            f"opendeck-core> applying patch {store}other.patch\n"
+            "opendeck-core> Hunk #2 FAILED at 387.",
+            f"opendeck-core> applying patch {store}{self.patch.name}\n"
+            "starter> Hunk #2 FAILED at 387.",
+            f"opendeck-core> applying patch {store}{self.patch.name}\n"
+            "opendeck-core> Running phase: buildPhase\n"
+            "opendeck-core> Hunk #2 FAILED at 387.",
+        ):
+            with self.subTest(excerpt=excerpt):
+                self.assertEqual(self.select(excerpt), [])
+
+    def test_combined_sources_skip_duplicate_patch_basename(self):
+        self.add_starter_companion(self.patch.name)
+        store = "/nix/store/" + "a" * 32 + "-"
+        self.assertEqual(
+            self.select(
+                f"opendeck-core> applying patch {store}{self.patch.name}\n"
+                "opendeck-core> Hunk #2 FAILED at 387."
+            ),
+            [],
+        )
+
     def test_new_issue_number_does_not_depend_on_search_indexing(self):
         with patch.dict(os.environ, {"ISSUE_NUMBER": "123"}):
             with patch.object(
