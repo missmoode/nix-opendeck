@@ -175,7 +175,7 @@ index 3fe4fa4..e0474c7 100644
 @@ -226,6 +387,8 @@ pub async fn restore_config_directory(app: AppHandle) -> Result<(), Error> {
  	let _ = std::fs::remove_dir_all(&backup_dir);
  
- 	crate::zip_extract::extract(File::open(path)?, &temp_dir).map_err(anyhow::Error::from)?;
+ 	crate::zip_extract::extract(File::open(path)?, &temp_dir, None).map_err(anyhow::Error::from)?;
 +	#[cfg(unix)]
 +	preserve_managed_plugins(&config_dir, &temp_dir)?;
  	#[cfg(windows)]
