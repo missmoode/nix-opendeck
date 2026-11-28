@@ -361,6 +361,7 @@ def update_platform_deps(target, output):
     if not script.startswith("/nix/store/") or "\n" in script:
         raise ValueError("platform updater did not produce a single store path")
     edits_file = output.with_suffix(".edits.json")
+    edits_file.parent.mkdir(parents=True, exist_ok=True)
     run(script, attr, str(edits_file))
     edits = load(edits_file)
     if not isinstance(edits, list):
