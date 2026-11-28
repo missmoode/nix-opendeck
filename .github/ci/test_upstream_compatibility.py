@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -35,6 +36,7 @@ class DiscoveryAndRoutingTests(unittest.TestCase):
         self.state = Path("state.json")
         self.targets = Path("targets.json")
         self.set_accepted(CORE, DESKTOP)
+        self.base_files = {}
 
     def path(self, label):
         return audit.package_dir(label) + "default.nix"
@@ -75,7 +77,15 @@ src = fetchFromGitHub {{
     def select_with_old_versions(self, old="2.0.0"):
         def fake_git(*args, **kwargs):
             if args[0] == "show":
-                return f'version = "{old}";\n'
+                revision, name = args[1].split(":", 1)
+                if revision and name in self.base_files:
+                    return self.base_files[name]
+                if not Path(name).is_file():
+                    raise subprocess.CalledProcessError(128, args)
+                value = Path(name).read_text()
+                if revision and name.endswith("default.nix"):
+                    value = audit.VERSION_RE.sub(f'version = "{old}";', value)
+                return value
             if args[:3] == ("diff", "--cached", "--name-only"):
                 return "\n".join(self.staged) + "\n"
             raise AssertionError(args)
@@ -97,6 +107,47 @@ src = fetchFromGitHub {{
     def test_no_version_changes_even_if_accepted(self):
         self.assertEqual(self.select_with_old_versions(), 0)
         self.assertEqual(self.routes()["auditTargets"], [])
+
+    def test_removed_last_patch_stays_manual_and_review_gets_base_text(self):
+        path = Path(self.path(DESKTOP))
+        self.base_files[str(path)] = path.read_text()
+        patch_path = path.parent / "patches/example.patch"
+        self.base_files[str(patch_path)] = patch_path.read_text()
+        path.write_text(path.read_text().replace("./patches/example.patch", ""))
+        patch_path.unlink()
+        self.update_version(DESKTOP)
+        self.assertEqual(self.select_with_old_versions(), 1)
+        self.assertIn(DESKTOP, self.routes()["reviewPackages"])
+        self.assertNotIn(str(path), self.routes()["autoPaths"])
+        with patch.object(audit, "source_diff", return_value=("stat", "diff")), \
+             patch.object(audit, "ask_gemini", return_value="review") as gemini:
+            audit.review(self.targets, "report.md")
+        self.assertIn("(Removed)", gemini.call_args.args[0])
+        self.assertIn("fixture patch", gemini.call_args.args[0])
+
+    def test_removed_patch_without_version_change_stays_manual(self):
+        path = Path(self.path(CORE))
+        self.base_files[str(path)] = path.read_text()
+        path.write_text(path.read_text().replace("./patches/example.patch", ""))
+        self.assertEqual(self.select_with_old_versions(), 1)
+        self.assertIn(CORE, self.routes()["reviewPackages"])
+        with patch.object(audit, "ask_gemini") as gemini:
+            audit.review(self.targets, "report.md")
+        gemini.assert_not_called()
+        self.assertIn("without a version change", Path("report.md").read_text())
+
+    def test_modified_patch_without_version_change_stays_manual(self):
+        path = Path(self.path(DESKTOP)).parent / "patches/example.patch"
+        self.base_files[str(path)] = path.read_text()
+        path.write_text("new patch contents")
+        self.staged.append(str(path))
+        self.assertEqual(self.select_with_old_versions(), 1)
+        self.assertIn(DESKTOP, self.routes()["reviewPackages"])
+
+    def test_unsafe_package_labels_are_rejected(self):
+        for label in ("../other", "owner/..", "owner/."):
+            with self.assertRaises(ValueError):
+                audit.package_dir(label)
 
     def test_both_versions_change(self):
         self.update_version(CORE)
@@ -253,9 +304,9 @@ src = fetchFromGitHub {{
 
     def test_unknown_source_does_not_become_an_ai_pass(self):
         self.update_version(DESKTOP)
-        self.select_with_old_versions()
         p = Path(self.path(DESKTOP))
         p.write_text(p.read_text().replace("fetchFromGitHub", "fetchurl"))
+        self.select_with_old_versions()
         audit.review(self.targets, "report.md")
         self.assertIn("**Review unavailable:**", Path("report.md").read_text())
         self.assertIn(
@@ -263,16 +314,9 @@ src = fetchFromGitHub {{
         )
 
     def test_review_error_does_not_hide_other_package(self):
-        Path("targets.json").write_text(
-            json.dumps(
-                {
-                    "auditTargets": [
-                        {"package": label, "from": "2.0.0", "to": "2.1.0"}
-                        for label in (CORE, DESKTOP)
-                    ]
-                }
-            )
-        )
+        self.update_version(CORE)
+        self.update_version(DESKTOP)
+        self.select_with_old_versions()
         with patch.object(
             audit, "source_diff", side_effect=RuntimeError("upstream fetch failed")
         ):

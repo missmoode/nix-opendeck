@@ -407,7 +407,7 @@ jobs:
           cat "$RUNNER_TEMP/package-update-report.md" >> "$GITHUB_STEP_SUMMARY"
           echo "ready=$(jq -r '.ready' "$RUNNER_TEMP/package-update-state.json")" >> "$GITHUB_OUTPUT"
           echo "infrastructure_failure=$(jq -r '.infrastructureFailure' "$RUNNER_TEMP/package-update-state.json")" >> "$GITHUB_OUTPUT"
-      # Only accepted upstream version bumps of patched packages require manual
+      # Accepted version or patch-set changes to patched packages require manual
       # review. Core + Starter Pack stay together if updated in the same run.
       - name: Route accepted updates to auto-merge and manual-review PRs
         id: audit-select

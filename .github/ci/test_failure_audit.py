@@ -50,9 +50,11 @@ patches = [
         self.update_patch = b"""diff --git a/src/packages/opendeck/default.nix b/src/packages/opendeck/default.nix
 --- a/src/packages/opendeck/default.nix
 +++ b/src/packages/opendeck/default.nix
-@@ -1 +1 @@
+@@ -1,3 +1,3 @@
 -version = "2.14.2";
 +version = "2.15.0";
+ src = fetchFromGitHub {
+   owner = "nekename";
 """
         self.update_path = self.root / "updates/updates-x86_64-linux/patches/core.patch"
         self.update_path.parent.mkdir(parents=True)
@@ -82,6 +84,12 @@ patches = [
         }
 
     def select(self, excerpt, phase="nix-build"):
+        # Each fixture's checked-in source is the base. The updater artifacts
+        # remain outside the Git index, just as on the real finalizer.
+        for args in (("init", "-q"), ("add", "src"),
+                     ("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                      "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "base")):
+            subprocess.run(["git", *args], check=True, capture_output=True)
         self.prepared_path.write_text(json.dumps(self.prepared))
         self.build_path.write_text(
             json.dumps(
@@ -162,19 +170,22 @@ patches = [
     def add_starter_companion(self, patch_name=None):
         derivation = self.root / "src/packages/plugins/nekename/starterpack/default.nix"
         derivation.parent.mkdir(parents=True)
-        derivation.write_text('version = "2.14.2";\n')
+        derivation.write_text('version = "2.14.2";\n# fixture\n')
         if patch_name:
             path = derivation.parent / "patches" / patch_name
             path.parent.mkdir()
             path.write_text(self.patch.read_text())
-            derivation.write_text(f"patches = [ ./patches/{patch_name} ];\n")
-        self.target["patches"].append(
-            {
-                "id": "starter",
-                "label": "nekename/starterpack",
-                "sha256": "c" * 64,
-            }
-        )
+            with derivation.open("a") as f:
+                f.write(f"patches = [ ./patches/{patch_name} ];\n")
+        name = derivation.relative_to(self.root).as_posix()
+        change = (f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n"
+                  '@@ -1,2 +1,2 @@\n-version = "2.14.2";\n+version = "2.15.0";\n # fixture\n').encode()
+        (self.update_path.parent / "starter.patch").write_bytes(change)
+        record = {"id": "starter", "label": "nekename/starterpack",
+                  "system": "x86_64-linux", "status": "changed",
+                  "sha256": hashlib.sha256(change).hexdigest()}
+        self.target["patches"].append(record)
+        self.prepared["updateResults"].append(record)
 
     def test_combined_sources_select_named_failed_patch(self):
         self.add_starter_companion()
@@ -222,6 +233,16 @@ patches = [
             ),
             [],
         )
+
+    def test_removed_patch_is_not_diagnosed_as_active(self):
+        change = self.update_patch + b"@@ -6,4 +6,3 @@\n };\n patches = [\n-  ./patches/0001-source.patch\n ];\n"
+        self.update_path.write_bytes(change)
+        self.record["sha256"] = hashlib.sha256(change).hexdigest()
+        store = "/nix/store/" + "a" * 32 + "-"
+        self.assertEqual(self.select(f"applying patch {store}{self.patch.name}\nHunk #1 FAILED"), [])
+        context = audit.audit.proposed_patch_context(self.record["label"], change)
+        self.assertTrue(context["before"]["patches"])
+        self.assertFalse(context["after"]["patches"])
 
     def test_new_issue_number_does_not_depend_on_search_indexing(self):
         with patch.dict(os.environ, {"ISSUE_NUMBER": "123"}):

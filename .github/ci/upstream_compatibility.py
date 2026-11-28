@@ -40,11 +40,15 @@ FIELD_RE = r'^\s*{}\s*=\s*"([A-Za-z0-9_.-]+)"\s*;'
 PATCH_LIST_RE = re.compile(r"^\s*patches\s*=\s*\[(.*?)\]\s*;", re.MULTILINE | re.DOTALL)
 
 
-def git(*args, cwd=None):
-    # The API secret must never be inherited by Git or another child process.
-    env = {key: value for key, value in os.environ.items() if key != "GEMINI_API_KEY"}
+def git(*args, cwd=None, index_file=None, input=None):
+    # Neither API credential belongs in Git or another child process.
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("GEMINI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN")}
+    if index_file is not None:
+        env["GIT_INDEX_FILE"] = str(index_file)
     p = subprocess.run(
-        ["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True
+        ["git", *args], cwd=cwd, env=env, input=input,
+        capture_output=True, text=True, check=True
     )
     return p.stdout
 
@@ -56,24 +60,88 @@ def version(text, path):
     return matches[0]
 
 
-def patch_files(spec):
-    """Return literal, locally referenced patches, including postPatch patches.
-
-    An unreferenced .patch in a directory is not an active downstream patch.
-    This intentionally does not attempt to evaluate arbitrary Nix expressions.
-    """
-    content = Path(spec["path"]).read_text()
-    refs = sorted(set(PATCH_REF_RE.findall(content)))
+def patch_references(path, content):
+    """Recognise literal references, including postPatch, without evaluating Nix."""
     paths = []
-    for relative in refs:
-        # All supported references must remain inside the package directory.
-        if ".." in Path(relative).parts:
-            raise ValueError(f"Unsafe patch reference in {spec['path']}: {relative}")
-        path = Path(spec["path"]).parent / relative
+    for relative in sorted(set(PATCH_REF_RE.findall(content))):
+        if ".." in Path(relative).parts or Path(relative).is_absolute():
+            raise ValueError(f"Unsafe patch reference in {path}: {relative}")
+        paths.append(Path(path).parent / relative)
+    return paths
+
+
+def patch_files(spec):
+    """Return literal, locally referenced patches, including postPatch patches."""
+    paths = patch_references(spec["path"], Path(spec["path"]).read_text())
+    for path in paths:
         if not path.is_file():
             raise ValueError(f"Referenced downstream patch is missing: {path}")
-        paths.append(path)
     return paths
+
+
+def patch_snapshot(label, revision, *, index_file=None):
+    """Read a patch set from Git objects, never follow working-tree symlinks.
+
+    An empty revision denotes the staged proposal. A named revision denotes
+    the immutable base. Missing referenced blobs must fail closed.
+    """
+    path = package_dir(label) + "default.nix"
+
+    def read(name):
+        kwargs = {"index_file": index_file} if index_file is not None else {}
+        return git("show", f"{revision}:{name}", **kwargs)
+
+    content = read(path)
+    patches = {}
+    for name in patch_references(path, content):
+        try:
+            patches[name.as_posix()] = read(name.as_posix())
+        except subprocess.CalledProcessError:
+            raise ValueError(f"Referenced downstream patch is missing: {name}") from None
+    return {"path": path, "content": content, "patches": patches,
+            "declarations": PATCH_LIST_RE.findall(content)}
+
+
+def patched(snapshot):
+    return bool(snapshot["patches"] or any(s.strip() for s in snapshot["declarations"]))
+
+
+def patch_set_changed(before, after):
+    return any(before[key] != after[key] for key in ("patches", "declarations"))
+
+
+def patch_changes(before, after):
+    old, new = before["patches"], after["patches"]
+    return {name: ("Removed" if name not in new else "Added" if name not in old
+                   else "Modified" if old[name] != new[name] else "Retained")
+            for name in sorted(old.keys() | new.keys())}
+
+
+def describe_patches(before, after):
+    changes = patch_changes(before, after)
+    if not changes:
+        raise ValueError("Package patches cannot be read from local patch files; manual review required")
+    rows = ["Base and proposed literal patch declarations (nonliteral patches may not be available):",
+            "BASE: " + repr(before["declarations"]),
+            "PROPOSED: " + repr(after["declarations"])]
+    for name, change in changes.items():
+        rows.append(f"=== {name} ({change}) ===")
+        if name in before["patches"]:
+            rows.append("BASE:\n" + before["patches"][name])
+        if change in ("Added", "Modified"):
+            rows.append("PROPOSED:\n" + after["patches"][name])
+    return "\n\n".join(rows)
+
+
+def proposed_patch_context(label, change):
+    """Reconstruct a failed proposal in a private Git index, not the checkout."""
+    before = patch_snapshot(label, "HEAD")
+    with tempfile.TemporaryDirectory(prefix="opendeck-patch-index-") as temp:
+        index = Path(temp) / "index"
+        git("read-tree", "HEAD", index_file=index)
+        git("apply", "--cached", "-", index_file=index, input=change.decode("utf-8"))
+        after = patch_snapshot(label, "", index_file=index)
+    return {"before": before, "after": after}
 
 
 def package_spec(label):
@@ -94,7 +162,7 @@ def source_spec(spec):
     If a patched derivation has a different source layout, preserve manual
     review and report that automated analysis is unavailable.
     """
-    content = Path(spec["path"]).read_text()
+    content = spec["content"] if "content" in spec else Path(spec["path"]).read_text()
     sources = SOURCE_RE.findall(content)
     if len(sources) != 1:
         raise ValueError(
@@ -123,7 +191,8 @@ def package_dir(label):
         return "src/packages/opendeck/"
     segments = label.split("/")
     if len(segments) != 2 or any(
-        not re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in segments
+        part in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.-]+", part)
+        for part in segments
     ):
         raise ValueError(f"Unexpected package label {label!r}")
     return f"src/packages/plugins/{segments[0]}/{segments[1]}/"
@@ -159,20 +228,22 @@ def select(base_sha, state_file, output):
         raise ValueError("Updater has not finalized validated updates")
     accepted = set(state["accepted"])
     chosen = []
+    contexts = {}
     review_labels = set()
     for label in sorted(accepted):
-        spec = package_spec(label)
-        if spec is None:
+        before = patch_snapshot(label, base_sha)
+        after = patch_snapshot(label, "")
+        if not (patched(before) or patched(after)):
             continue
-        path = spec["path"]
-        before = version(git("show", f"{base_sha}:{path}"), path)
-        after = version(Path(path).read_text(), path)
-        if before == after:
+        old = version(before["content"], before["path"])
+        new = version(after["content"], after["path"])
+        if old == new and not patch_set_changed(before, after):
             continue
-        chosen.append({"package": label, "from": before, "to": after})
+        chosen.append({"package": label, "from": old, "to": new})
+        contexts[label] = {"before": before, "after": after}
         review_labels.add(label)
-    if "opendeck-core" in review_labels and CORE_COMPANION in accepted:
-        review_labels.add(CORE_COMPANION)
+    if review_labels & {"opendeck-core", CORE_COMPANION}:
+        review_labels.update(accepted & {"opendeck-core", CORE_COMPANION})
     # finalize() stages validated source changes; classify only those changes.
     changed_paths = git("diff", "--cached", "--name-only", "--no-renames").splitlines()
     if not changed_paths:
@@ -188,9 +259,10 @@ def select(base_sha, state_file, output):
             raise ValueError(
                 f"Accepted reviewed package has no staged files in {package_dir(label)}"
             )
-    # A reviewed version change should not disappear into the automatic PR.
+    # A reviewed source or patch change should not disappear into the automatic PR.
     result = {
         "auditTargets": chosen,
+        "patchContexts": contexts,
         "reviewPackages": sorted(review_labels),
         "autoPackages": sorted(accepted - review_labels),
         "reviewPaths": review,
@@ -228,6 +300,16 @@ def pr_bodies(routes_file, auto_file, review_file):
             "",
         ]
         rows += [f"- `{name}`" for name in data["reviewPackages"]]
+        rows += ["", "### Downstream patch changes", ""]
+        for label, context in data["patchContexts"].items():
+            changes = patch_changes(context["before"], context["after"])
+            rows.append(f"- `{label}`:")
+            rows.extend(f"  - {change}: `{name}`" for name, change in changes.items()
+                        if change != "Retained")
+            if not any(change != "Retained" for change in changes.values()):
+                rows.append("  - No literal patch additions, modifications or removals.")
+            if context["before"]["declarations"] != context["after"]["declarations"]:
+                rows.append("  - Patch declaration changed; inspect the derivation diff.")
         rows += ["", f"[Updater validation run]({link})", ""]
         rows += [
             "",
@@ -309,6 +391,11 @@ Upstream repository: https://github.com/{spec["upstream"]}
 Upstream versions: {spec["tag_prefix"]}{old} -> {spec["tag_prefix"]}{new}
 
 Compare ALL changed upstream source paths against the downstream patch intentions.
+The patch context distinguishes BASE and PROPOSED patches. A removed patch is
+not applied by the proposal: verify whether upstream actually supplies its
+intended behaviour rather than trusting reverse patch application alone.
+If a patch declaration is nonliteral or the upstream version is unchanged,
+state the limits of the available evidence rather than claiming equivalence.
 Actively look for new execution paths or new files that bypass protected or
 replaced upstream paths, even if no previously patched file changed. Check
 plugin discovery, loading, ownership and mutation guards, asset authorization,
@@ -427,15 +514,20 @@ def ask_gemini(prompt):
 
 
 def read_targets(path):
-    targets = json.loads(Path(path).read_text())["auditTargets"]
+    data = json.loads(Path(path).read_text())
+    targets = data["auditTargets"]
     for target in targets:
         label = target["package"]
         if any(not SAFE_VERSION.fullmatch(target[name]) for name in ("from", "to")):
             raise ValueError("Unexpected audit target version")
-        if package_spec(label) is None:
-            raise ValueError(
-                f"Audit target has no referenced downstream patches: {label}"
-            )
+        context = data["patchContexts"][label]
+        for key, field in (("before", "from"), ("after", "to")):
+            spec = context[key]
+            if (spec["path"] != package_dir(label) + "default.nix"
+                or version(spec["content"], spec["path"]) != target[field]):
+                raise ValueError("Audit target disagrees with patch snapshot")
+        if not (patched(context["before"]) or patched(context["after"])):
+            raise ValueError(f"Audit target has no referenced downstream patches: {label}")
     return targets
 
 
@@ -452,23 +544,20 @@ def render_header():
 
 def review(targets_file, output):
     targets = read_targets(targets_file)
+    contexts = json.loads(Path(targets_file).read_text())["patchContexts"]
     report = render_header()
     for target in targets:
         label = target["package"]
         old, new = target["from"], target["to"]
-        spec = package_spec(label)
+        before, after = (contexts[label][key] for key in ("before", "after"))
         report += [f"### `{label}`: `{old}` → `{new}`", ""]
         try:
-            local_patches = patch_files(spec)
-            if not local_patches:
-                raise ValueError(
-                    "Package patches cannot be read from local patch files; manual review required"
-                )
-            resolved = spec | source_spec(spec)
-            patches = "\n\n".join(
-                f"=== {path.as_posix()} ===\n{path.read_text()}"
-                for path in local_patches
-            )
+            patches = describe_patches(before, after)
+            resolved = source_spec(after)
+            if resolved != source_spec(before):
+                raise ValueError("Upstream source layout changed; manual review required")
+            if old == new:
+                raise ValueError("Patch set changed without a version change; no reliable upstream version diff")
             stat, diff = source_diff(resolved, old, new)
             prompt = make_prompt(label, resolved, old, new, stat, diff, patches)
             if len(prompt) > MAX_INPUT_CHARS:

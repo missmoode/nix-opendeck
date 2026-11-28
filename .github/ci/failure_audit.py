@@ -17,9 +17,6 @@ import tempfile
 import upstream_compatibility as audit
 
 MARKER_PREFIX = "nix-opendeck-failure-audit"
-VERSION_ADDITION = re.compile(
-    r'^\+\s*version\s*=\s*"([A-Za-z0-9][A-Za-z0-9._+-]*)"\s*;', re.MULTILINE
-)
 PATCH_FAILURE = re.compile(
     r"(?i)(?:hunk\s*#\d+\s*FAILED|(?:patch|applying patch).{0,90}(?:failed|does not apply)|"
     r"(?:failed|unable) to apply patch|can't find file to patch|cannot find file to patch)"
@@ -38,24 +35,10 @@ def write(path, data):
     path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
 
 
-def updated_version(package, patch_bytes):
-    """Read only the literal version change in this package's default.nix."""
-    path = package["path"]
-    text = patch_bytes.decode("utf-8", "replace")
-    heading = f"diff --git a/{path} b/{path}\n"
-    if text.count(heading) != 1:
-        return None
-    section = text.split(heading, 1)[1].split("\ndiff --git ", 1)[0]
-    matches = VERSION_ADDITION.findall(section)
-    if len(matches) != 1 or not audit.SAFE_VERSION.fullmatch(matches[0]):
-        return None
-    return matches[0]
-
-
-def changed_rust_paths(patch_paths):
+def changed_rust_paths(patches):
     found = set()
-    for path in patch_paths:
-        found.update(SOURCE_PATH.findall(path.read_text()))
+    for text in patches.values():
+        found.update(SOURCE_PATH.findall(text))
     return sorted(found)
 
 
@@ -107,19 +90,20 @@ def failed_store_patches(excerpt):
     return failed
 
 
-def owns_failed_patch(report, target, record):
-    """Require a named patch owned by exactly one participating package."""
+def owns_failed_patch(report, target, record, contexts):
+    """Attribute only to a uniquely owned patch still in the proposed set."""
     names = failed_store_patches(report["errorExcerpt"])
     if not names:
         return False
     owners = {name: set() for name in names}
     for participant in target["patches"]:
-        spec = audit.package_spec(participant["label"])
-        if spec is None:
-            continue
-        for path in audit.patch_files(spec):
-            if path.name in owners:
-                owners[path.name].add(participant["id"])
+        context = contexts.get(participant["id"])
+        if context is None:
+            return False  # Incomplete ownership information is ambiguous.
+        for path in context["after"]["patches"]:
+            name = Path(path).name
+            if name in owners:
+                owners[name].add(participant["id"])
     return any(ids == {record["id"]} for ids in owners.values())
 
 
@@ -141,19 +125,18 @@ def find_reports(prepared, build_root):
 def select(prepared_file, update_root, build_root):
     prepared = read(prepared_file)
     records = {p["id"]: p for p in prepared["updateResults"]}
-    output = []
+    reports = [(target, report) for target, report in find_reports(prepared, build_root)
+               if report.get("status") == "failed" and report.get("phase") == "nix-build"]
+    participants = {p["id"] for target, _ in reports for p in target["patches"]}
+    contexts = {}
     for record in prepared["updateResults"]:
-        if record.get("status") != "changed":
+        if record.get("status") != "changed" or record["id"] not in participants:
             continue
-        label = record["label"]
         try:
-            spec = audit.package_spec(label)
-            if spec is None:
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", record["id"]) or not re.fullmatch(
+                r"[A-Za-z0-9_-]+", record["system"]
+            ):
                 continue
-            local_patches = audit.patch_files(spec)
-            if not local_patches:
-                continue
-            upstream = audit.source_spec(spec)
             path = (
                 Path(update_root)
                 / f"updates-{record['system']}"
@@ -163,13 +146,30 @@ def select(prepared_file, update_root, build_root):
             change = path.read_bytes()
             if hashlib.sha256(change).hexdigest() != record["sha256"]:
                 continue
-            old = audit.version(Path(spec["path"]).read_text(), spec["path"])
-            new = updated_version(spec, change)
-            if not new or old == new:
+            contexts[record["id"]] = audit.proposed_patch_context(record["label"], change)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+            continue  # Do not guess when the verified proposal cannot be reconstructed.
+    output = []
+    for record in prepared["updateResults"]:
+        context = contexts.get(record["id"])
+        if context is None:
+            continue
+        label = record["label"]
+        try:
+            before, after = context["before"], context["after"]
+            local_patches = after["patches"]
+            if not local_patches:
+                continue
+            upstream = audit.source_spec(after)
+            if upstream != audit.source_spec(before):
+                continue
+            old = audit.version(before["content"], before["path"])
+            new = audit.version(after["content"], after["path"])
+            if old == new:
                 continue
             paths = changed_rust_paths(local_patches)
             matches = []
-            for target, report in find_reports(prepared, build_root):
+            for target, report in reports:
                 participating = [p["id"] for p in target["patches"]]
                 if record["id"] not in participating:
                     continue
@@ -178,8 +178,8 @@ def select(prepared_file, update_root, build_root):
                 # downstream patch, not merely a generic patch failure.
                 if (
                     reason == "patch application"
-                    and len(participating) > 1
-                    and not owns_failed_patch(report, target, record)
+                    and (len(participating) > 1 or failed_store_patches(report["errorExcerpt"]))
+                    and not owns_failed_patch(report, target, record, contexts)
                 ):
                     continue
                 if reason:
@@ -199,10 +199,11 @@ def select(prepared_file, update_root, build_root):
                 "new": new,
                 "sourceUpdateSha256": record["sha256"],
                 "buildSourceUpdates": deps,
-                "downstreamPatches": [
-                    (p.as_posix(), hashlib.sha256(p.read_bytes()).hexdigest())
-                    for p in local_patches
-                ],
+                "downstreamPatches": {
+                    key: {"patches": context[key]["patches"],
+                          "declarations": context[key]["declarations"]}
+                    for key in ("before", "after")
+                },
             }
             digest = hashlib.sha256(
                 json.dumps(identity, sort_keys=True).encode()
@@ -217,6 +218,7 @@ def select(prepared_file, update_root, build_root):
                     "tag_prefix": upstream["tag_prefix"],
                     "reason": reason,
                     "system": target["system"],
+                    "patchContext": context,
                     "error": report.get("error", "build failed"),
                     "errorExcerpt": report["errorExcerpt"][:10000],
                 }
@@ -318,17 +320,12 @@ def reserve(candidates_file, output):
 
 
 def diagnose(item):
-    spec = audit.package_spec(item["package"])
-    if spec is None:
-        raise ValueError("No longer a patched package")
-    patches = audit.patch_files(spec)
-    if not patches:
-        raise ValueError("Referenced downstream patch text is unavailable")
+    context = item["patchContext"]
+    if not context["after"]["patches"]:
+        raise ValueError("Referenced proposed downstream patch text is unavailable")
     upstream = {"upstream": item["upstream"], "tag_prefix": item["tag_prefix"]}
     stat, diff = audit.source_diff(upstream, item["from"], item["to"])
-    patch_text = "\n\n".join(
-        f"=== {p.as_posix()} ===\n{p.read_text()}" for p in patches
-    )
+    patch_text = audit.describe_patches(context["before"], context["after"])
     prompt = f"""You are diagnosing a failed native build of an automatically proposed update
 of a Nix-packaged project that carries downstream source patches.
 
@@ -339,7 +336,9 @@ Failed native system: {item["system"]}
 Reason selected for investigation: {item["reason"]}
 
 Use the actual error excerpt to identify the immediate failure. Determine whether
-upstream changes conflict with a named downstream patch. Distinguish confirmed
+upstream changes conflict with a named downstream patch. BASE patches marked
+Removed are not applied by the proposal; do not attribute patch failures to them.
+Distinguish confirmed
 patch-application/compilation failures from potential causes that need testing.
 Do not assume every build failure is a patch regression. If the excerpt cannot
 establish the cause, say so and point to the missing diagnostic evidence.
