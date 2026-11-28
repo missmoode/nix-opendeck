@@ -3,9 +3,22 @@
   pkgs,
   final ? pkgs,
   lib ? pkgs.lib,
-  pluginLib ? (import ../lib/plugins) final,
+  pluginLib ? null,
 }:
 let
+  # Temporary Nix 2.35 compatibility fix for delegated update scripts.
+  # Remove alongside the CI nix-update override once nix-update >= 1.17.0
+  # reaches nixos-unstable and the flake's nixpkgs input is updated.
+  nix-update = final.nix-update.overridePythonAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace nix_update/options.py \
+        --replace-fail '["nix", "flake", "metadata", "--json"]' \
+          '["nix", "flake", "archive", "--json"]'
+    '';
+  });
+
+  nix-update-script = final.nix-update-script.override { inherit nix-update; };
+
   denoPkgs = import inputs.deno-nixpkgs {
     system = pkgs.stdenv.buildPlatform.system;
   };
@@ -17,12 +30,18 @@ let
   plugins = import ./plugins {
     pkgs = final;
 
-    inherit pluginLib buildTools;
+    inherit buildTools;
+    pluginLib =
+      if pluginLib == null then
+        (import ../lib/plugins) (final // { inherit nix-update-script; })
+      else
+        pluginLib;
   };
 
   # The only OpenDeck package requiring Rust/Tauri compilation.
   opendeck-core = final.callPackage ./opendeck {
     deno = denoPkgs.deno;
+    inherit nix-update-script;
   };
 
   # Provide the core as a default while allowing callers to override it.
