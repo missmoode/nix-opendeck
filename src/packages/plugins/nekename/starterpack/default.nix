@@ -13,14 +13,14 @@
 }:
 mkRustOpenDeckPlugin (finalAttrs: {
   pname = "opendeck-nekename-starterpack";
-  version = "2.14.2";
+  version = "2.14.3";
 
   src = fetchFromGitHub {
     owner = "nekename";
     repo = "OpenDeck";
     tag = "v${finalAttrs.version}";
     rootDir = "plugins/com.amansprojects.starterpack.sdPlugin";
-    hash = "sha256-WRmkB/r8FFA5rWHDiGtYra5vtIJpgSSpcR6dqD+HV1o=";
+    hash = "sha256-DP7joRy3kDQQfZUayJ4pcDo6xn9tvJYNgCVSS/UkXWo=";
   };
 
   pluginId = "com.amansprojects.starterpack.sdPlugin";

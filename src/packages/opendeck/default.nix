@@ -78,13 +78,13 @@ rustPlatform.buildRustPackage (
   {
     pname = "opendeck-core";
 
-    version = "2.14.2";
+    version = "2.14.3";
 
     src = fetchFromGitHub {
       owner = "nekename";
       repo = "OpenDeck";
       tag = "v${finalAttrs.version}";
-      hash = "sha256-DNgOH5d7c4Y6y8Wz8Bcc8/I3S9IAyLav4OfKgwT/i/c=";
+      hash = "sha256-yOfVDbIcfv1NOXpD7Vw4FjkNojRtWWdRM62Cr5XAFRg=";
     };
 
     patches = [
@@ -185,7 +185,7 @@ rustPlatform.buildRustPackage (
       ''}
     '';
 
-    cargoHash = "sha256-IVkeIHrQvZxZ0bPuCItCs5a0yxWrz0dcWmjIg5BFoi8=";
+    cargoHash = "sha256-6noBhzE7CQli5lQoUYMuL0i4SeQHM8O9aBaYDCZ59ic=";
 
     cargoRoot = "src-tauri";
     buildAndTestSubdir = finalAttrs.cargoRoot;
