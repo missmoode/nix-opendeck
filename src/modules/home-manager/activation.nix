@@ -109,6 +109,11 @@ let
     ''}
   '';
 
+  # Register the agent only after its settings and plugins are ready.
+  reconciliationEntry = lib.hm.dag.entryBetween (lib.optional (
+    pkgs.stdenv.hostPlatform.isDarwin && cfg.autostart.enable
+  ) "setupLaunchAgents") [ "writeBoundary" ];
+
   notificationsEnabled =
     cfg.reloadOnPluginChanges || cfg.restartOnPluginChanges || cfg.restartOnSettingsChanges;
 in
@@ -126,7 +131,7 @@ in
 
     # One entry owns the entire reconciliation and notification lifecycle.
     # A subshell isolates variables and the EXIT trap from Home Manager.
-    home.activation.opendeck = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    home.activation.opendeck = reconciliationEntry ''
       if [[ -n "''${DRY_RUN:-}" ]]; then
         verboseEcho "Would reconcile Home Manager managed OpenDeck plugins and settings"
       else
