@@ -3,9 +3,9 @@
 nix-opendeck packages [OpenDeck](https://github.com/nekename/OpenDeck) for Nix, with a
 curated selection of plugins alongside reusable helpers for packaging more.
 
-OpenDeck plugins can be managed declaratively through Home Manager or wrapped into
-custom OpenDeck packages. The project includes patches to support plugins loaded
-directly from the Nix store.
+OpenDeck plugins and application settings can be managed declaratively through Home
+Manager. Plugins can also be wrapped into custom OpenDeck packages. The project includes
+patches to support plugins loaded directly from the Nix store.
 
 This is useful on NixOS, where plugins installed through OpenDeck's GUI may fail because
 they expect a conventional Linux environment. On other platforms, nix-opendeck still
@@ -76,11 +76,12 @@ in
 The `wrapOpenDeck` helper also works with nix-darwin and standalone Nix installations.
 See [Custom OpenDeck packages](#custom-opendeck-packages) for other ways to use it.
 
-### Managing plugins with Home Manager
+### Managing OpenDeck with Home Manager
 
-If you'd prefer to manage plugins individually, the Home Manager module installs them
-into OpenDeck's plugin directory and can reload changed plugins without restarting the
-application.
+The Home Manager module manages OpenDeck's plugins and application settings
+declaratively. It can also reload changed plugins without restarting the application.
+
+You can also enable [Home Manager-managed autostart](#autostart).
 
 ```nix
 { inputs, pkgs, ... }:
@@ -92,11 +93,22 @@ in
     inputs.opendeck.homeManagerModules.default
   ];
 
+  # Required for Home Manager-managed autostart on Linux.
+  xdg.autostart.enable = true;
+
   programs.opendeck = {
     enable = true;
+
     plugins = with opendeck-plugins; [
       gallowaylabs.tomato-timer
     ];
+
+    autostart.enable = true;
+
+    settings = {
+      background = true;
+      sleep_timeout_minutes = 15;
+    };
   };
 }
 ```
@@ -440,7 +452,7 @@ you do that and still want StarterPack, you'll need to declare
 If `programs.opendeck.installPackage` is `false`, `programs.opendeck.package` should
 still match the OpenDeck package you installed elsewhere. The module uses it to check
 which plugins are already bundled and prevent accidental double-declarations, as well as
-to target the correct executable for plugin reloads or an optional restart.
+to target the correct executable for autostart, plugin reloads or an optional restart.
 
 #### Declarative plugin management
 
@@ -471,6 +483,34 @@ programs.opendeck.settings = {
   rotation = 0;
 };
 ```
+
+#### Autostart
+
+Set `programs.opendeck.autostart.enable = true` to start OpenDeck hidden at graphical
+login. This is disabled by default. Linux uses Home Manager's XDG autostart
+functionality, taking effect at the next graphical login; macOS uses a Home Manager
+LaunchAgent. On Linux, you must also set `xdg.autostart.enable = true`; the module
+requires this explicitly so it does not unexpectedly activate other declared entries.
+
+Enabling this option automatically sets `settings.autolaunch = false`. OpenDeck's GUI
+autostart checkbox controls its native mechanism, so leave it disabled when managing
+autostart through Home Manager.
+
+> [!NOTE]
+> Existing native autostart entries may remain until OpenDeck next starts, and
+> externally managed or read-only entries may need manual removal. During this
+> transition, OpenDeck may start visibly. A running instance may also overwrite managed
+> settings; see [Reloading and restarting](#reloading-and-restarting).
+
+<details>
+<summary>Additional information about macOS autostart</summary>
+
+Home Manager may launch OpenDeck immediately when registering or reloading the
+LaunchAgent during activation. It opens the application through LaunchServices rather
+than supervising it as a persistent service. macOS runtime behaviour has not been
+verified.
+
+</details>
 
 #### Reloading and restarting
 

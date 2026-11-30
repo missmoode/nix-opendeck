@@ -10,6 +10,7 @@ let
 
   # A single production activation entry decides between restart and reload.
   combinedReload = mkActivation {
+    autostart.enable = true;
     plugins = [ old ];
     settings = {
       brightness = 75;

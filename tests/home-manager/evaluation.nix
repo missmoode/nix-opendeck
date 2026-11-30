@@ -27,6 +27,82 @@ let
     };
 
   mkConfiguration = mkConfigurationWith module;
+  mkAutostartConfiguration = mkConfigurationWith {
+    imports = [ module ];
+    xdg.autostart.enable = lib.mkIf pkgs.stdenv.hostPlatform.isLinux true;
+  };
+  missingXdgAutostart = mkConfiguration {
+    enable = true;
+    autostart.enable = true;
+  };
+  disabledXdgAutostart =
+    mkConfigurationWith
+      {
+        imports = [ module ];
+        xdg.autostart.enable = false;
+      }
+      {
+        enable = true;
+        autostart.enable = true;
+      };
+  # A lightweight selected package keeps entry generation independent of OpenDeck builds.
+  launcher = pkgs.writeShellScriptBin "opendeck" "exit 0";
+  managedAutostart =
+    mkConfigurationWith
+      {
+        imports = [ module ];
+        xdg.autostart = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+          enable = true;
+          entries = [ otherDesktop ];
+          readOnly = true;
+        };
+      }
+      {
+        enable = true;
+        autostart.enable = true;
+        installPackage = false;
+        package = launcher;
+      };
+  defaultAutostart = mkAutostartConfiguration {
+    enable = true;
+    autostart.enable = true;
+    package = launcher;
+  };
+  otherDesktop = pkgs.writeText "other.desktop" "[Desktop Entry]\nType=Application\nName=Other\nExec=true\n";
+  autostartConfig = managedAutostart.config;
+  disabledAutostart = mkConfiguration { autostart.enable = true; };
+  nativeAutostart = mkConfiguration {
+    enable = true;
+    settings.autolaunch = true;
+  };
+  conflictingAutostart = mkAutostartConfiguration {
+    enable = true;
+    autostart.enable = true;
+    settings.autolaunch = true;
+  };
+  forcedConflict = mkAutostartConfiguration {
+    enable = true;
+    autostart.enable = true;
+    settings.autolaunch = lib.mkForce true;
+  };
+  noAutostart =
+    configuration:
+    configuration.config.xdg.autostart.entries == [ ]
+    && !(configuration.config.launchd.agents ? opendeck);
+  sortedActivation = homeManager.lib.hm.dag.topoSort autostartConfig.home.activation;
+  activationNames = map (entry: entry.name) sortedActivation.result;
+  precedes =
+    a: b:
+    lib.elem a activationNames
+    && lib.elem b activationNames
+    &&
+      lib.lists.findFirstIndex (name: name == a) (-1) activationNames
+      < lib.lists.findFirstIndex (name: name == b) (-1) activationNames;
+  agent = autostartConfig.launchd.agents.opendeck;
+  desktopEntries = autostartConfig.xdg.autostart.entries;
+  desktop = lib.findFirst (
+    entry: lib.hasSuffix "/opendeck-nix.desktop" (toString entry)
+  ) null desktopEntries;
 
   traditionalEnabled = mkConfigurationWith traditionalModule {
     enable = true;
@@ -124,6 +200,72 @@ assert lib.assertMsg (
   !(disabled.config.home.activation ? opendeck)
 ) "Disabled OpenDeck module should not create an activation entry";
 
+assert lib.assertMsg (
+  !enabled.config.programs.opendeck.autostart.enable
+  && enabled.config.programs.opendeck.settings.autolaunch == null
+  && noAutostart enabled
+  && noAutostart disabled
+  && noAutostart disabledAutostart
+  && disabledAutostart.config.programs.opendeck.settings.autolaunch == null
+) "Autostart must be opt-in and have no effect when OpenDeck is disabled";
+
+assert lib.assertMsg (
+  if pkgs.stdenv.hostPlatform.isLinux then
+    evaluationFails missingXdgAutostart && evaluationFails disabledXdgAutostart
+  else
+    !evaluationFails missingXdgAutostart && !evaluationFails disabledXdgAutostart
+) "Managed autostart must require explicit XDG autostart enablement only on Linux";
+
+assert lib.assertMsg (
+  !enabled.config.xdg.autostart.enable && !disabledAutostart.config.xdg.autostart.enable
+) "OpenDeck must not enable the shared XDG autostart facility";
+
+assert lib.assertMsg (
+  autostartConfig.programs.opendeck.settings.autolaunch == false
+) "Managed autostart must disable native autostart";
+assert lib.assertMsg (
+  settingsEvaluationFails conflictingAutostart && evaluationFails forcedConflict
+) "Contradictory native autostart must fail, including priority overrides";
+assert lib.assertMsg (
+  nativeAutostart.config.programs.opendeck.settings.autolaunch && noAutostart nativeAutostart
+) "Native autostart must remain independently configurable";
+assert lib.assertMsg (
+  !(lib.elem launcher autostartConfig.home.packages)
+) "Autostart must respect installPackage=false";
+assert lib.assertMsg (
+  sortedActivation ? result
+  && precedes "checkOpenDeck" "writeBoundary"
+  && precedes "writeBoundary" "opendeck"
+) "Autostart activation DAG must remain acyclic";
+assert lib.assertMsg (
+  if pkgs.stdenv.hostPlatform.isLinux then
+    autostartConfig.xdg.autostart.enable
+    && autostartConfig.xdg.autostart.readOnly
+    && lib.elem otherDesktop desktopEntries
+    && lib.length desktopEntries == 2
+    && desktop != null
+    && !defaultAutostart.config.xdg.autostart.readOnly
+    && !(autostartConfig.systemd.user.services ? opendeck)
+  else
+    autostartConfig.launchd.enable
+    && agent.enable
+    && agent.domain == "gui"
+    && agent.waitForNixStore
+    && agent.config.Label == "org.nix-community.home.opendeck"
+    &&
+      agent.config.ProgramArguments == [
+        "/usr/bin/open"
+        "-g"
+        "${launcher}/Applications/OpenDeck.app"
+        "--args"
+        "--hide"
+      ]
+    && agent.config.RunAtLoad
+    && !agent.config.KeepAlive
+    && agent.config.LimitLoadToSessionType == "Aqua"
+    && precedes "opendeck" "setupLaunchAgents"
+) "Platform autostart configuration must use the selected package and graphical session";
+
 assert lib.assertMsg (builtins.any (
   p: p.outPath == opendeck.outPath
 ) enabled.config.home.packages) "Enabled module should install the default package";
@@ -219,5 +361,39 @@ assert lib.assertMsg (settingsEvaluationFails invalidFutureValue)
   "Unknown settings must still be JSON-compatible";
 
 pkgs.runCommand "opendeck-home-manager-evaluation" { } ''
+  ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+    test "$(basename ${desktop})" = opendeck-nix.desktop
+    test "$(basename ${desktop})" != OpenDeck.desktop
+    grep -Fx 'Exec=${launcher}/bin/opendeck --hide' ${desktop}
+    grep -Fx 'Name=OpenDeck' ${desktop}
+    grep -Fx 'Icon=opendeck' ${desktop}
+    grep -Fx 'Terminal=false' ${desktop}
+    grep -Fx 'Type=Application' ${desktop}
+  ''}
+  ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+    # Use Home Manager's real generated plist, without building OpenDeck.
+    mkdir "$TMPDIR/generation"
+    (
+      out="$TMPDIR/generation"
+      ${autostartConfig.home.extraBuilderCommands}
+    )
+    ${lib.getExe pkgs.python3} - "$TMPDIR/generation/LaunchAgents/${agent.config.Label}.plist" <<'PYTHON'
+    import plistlib
+    import sys
+
+    with open(sys.argv[1], "rb") as stream:
+        agent = plistlib.load(stream)
+    assert agent["Label"] == "org.nix-community.home.opendeck"
+    assert agent["RunAtLoad"] is True
+    assert agent["KeepAlive"] is False
+    assert agent["LimitLoadToSessionType"] == "Aqua"
+    assert agent["ProgramArguments"] == [
+        "/bin/sh", "-c",
+        ${builtins.toJSON (
+          "/bin/wait4path /nix/store && exec " + lib.escapeShellArgs agent.config.ProgramArguments
+        )}
+    ]
+    PYTHON
+  ''}
   touch "$out"
 ''

@@ -21,6 +21,12 @@ let
     };
     reloadOnPluginChanges = false;
   };
+  autostart = mkActivation { autostart.enable = true; };
+  autostartRestart = mkActivation {
+    autostart.enable = true;
+    restartOnSettingsChanges = true;
+  };
+  unmanaged = mkActivation { };
   # Test that invalid settings cannot leave plugin symlinks partially changed.
   withPlugin = mkActivation {
     plugins = [ (mkPlugin managedId "preflight") ];
@@ -88,6 +94,40 @@ pkgs.runCommand "opendeck-home-manager-activation-settings" { inherit (support) 
     expect_failure "$root/settings.sh"
     [[ -L "$settingsFile" ]]
 
+    expect_commands ""
+
+    reset_state
+    render ${autostart} "$root/autostart.sh"
+    render ${autostartRestart} "$root/autostart-restart.sh"
+    render ${unmanaged} "$root/unmanaged.sh"
+    mkdir -p "$configDir"
+    printf '%s\n' '{"autolaunch":true,"background":true,"extra":{"keep":true}}' > "$settingsFile"
+    cp "$settingsFile" "$root/original.json"
+    DRY_RUN=1 bash "$root/autostart.sh"
+    cmp "$root/original.json" "$settingsFile"
+    expect_commands ""
+
+    bash "$root/autostart.sh"
+    jq -e '.autolaunch == false and .background == true and .extra.keep == true' "$settingsFile"
+    expect_commands ""
+    cp -p "$settingsFile" "$root/managed.json"
+    bash "$root/autostart.sh"
+    cmp "$root/managed.json" "$settingsFile"
+    [[ ! "$settingsFile" -nt "$root/managed.json" ]]
+    expect_commands ""
+
+    # Disabling stops managing autolaunch; it does not turn it back on.
+    bash "$root/unmanaged.sh"
+    cmp "$root/managed.json" "$settingsFile"
+    cp "$root/original.json" "$settingsFile"
+    bash "$root/unmanaged.sh"
+    cmp "$root/original.json" "$settingsFile"
+
+    # The existing opt-in settings restart policy still applies.
+    bash "$root/autostart-restart.sh"
+    expect_commands "--restart-if-running"
+    rm "$OPENDECK_TEST_LOG"
+    bash "$root/autostart-restart.sh"
     expect_commands ""
     touch "$out"
   ''
