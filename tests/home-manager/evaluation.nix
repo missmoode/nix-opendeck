@@ -27,6 +27,24 @@ let
     };
 
   mkConfiguration = mkConfigurationWith module;
+  mkAutostartConfiguration = mkConfigurationWith {
+    imports = [ module ];
+    xdg.autostart.enable = lib.mkIf pkgs.stdenv.hostPlatform.isLinux true;
+  };
+  missingXdgAutostart = mkConfiguration {
+    enable = true;
+    autostart.enable = true;
+  };
+  disabledXdgAutostart =
+    mkConfigurationWith
+      {
+        imports = [ module ];
+        xdg.autostart.enable = false;
+      }
+      {
+        enable = true;
+        autostart.enable = true;
+      };
   # A lightweight selected package keeps entry generation independent of OpenDeck builds.
   launcher = pkgs.writeShellScriptBin "opendeck" "exit 0";
   managedAutostart =
@@ -34,6 +52,7 @@ let
       {
         imports = [ module ];
         xdg.autostart = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+          enable = true;
           entries = [ otherDesktop ];
           readOnly = true;
         };
@@ -44,7 +63,7 @@ let
         installPackage = false;
         package = launcher;
       };
-  defaultAutostart = mkConfiguration {
+  defaultAutostart = mkAutostartConfiguration {
     enable = true;
     autostart.enable = true;
     package = launcher;
@@ -56,12 +75,12 @@ let
     enable = true;
     settings.autolaunch = true;
   };
-  conflictingAutostart = mkConfiguration {
+  conflictingAutostart = mkAutostartConfiguration {
     enable = true;
     autostart.enable = true;
     settings.autolaunch = true;
   };
-  forcedConflict = mkConfiguration {
+  forcedConflict = mkAutostartConfiguration {
     enable = true;
     autostart.enable = true;
     settings.autolaunch = lib.mkForce true;
@@ -189,6 +208,17 @@ assert lib.assertMsg (
   && noAutostart disabledAutostart
   && disabledAutostart.config.programs.opendeck.settings.autolaunch == null
 ) "Autostart must be opt-in and have no effect when OpenDeck is disabled";
+
+assert lib.assertMsg (
+  if pkgs.stdenv.hostPlatform.isLinux then
+    evaluationFails missingXdgAutostart && evaluationFails disabledXdgAutostart
+  else
+    !evaluationFails missingXdgAutostart && !evaluationFails disabledXdgAutostart
+) "Managed autostart must require explicit XDG autostart enablement only on Linux";
+
+assert lib.assertMsg (
+  !enabled.config.xdg.autostart.enable && !disabledAutostart.config.xdg.autostart.enable
+) "OpenDeck must not enable the shared XDG autostart facility";
 
 assert lib.assertMsg (
   autostartConfig.programs.opendeck.settings.autolaunch == false

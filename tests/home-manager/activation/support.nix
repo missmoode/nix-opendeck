@@ -35,6 +35,7 @@ let
           home.username = "test";
           home.homeDirectory = testHome;
           home.stateVersion = "26.05";
+          xdg.autostart.enable = lib.mkIf pkgs.stdenv.hostPlatform.isLinux true;
           programs.opendeck = {
             enable = true;
             installPackage = false;

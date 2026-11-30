@@ -30,10 +30,13 @@ in
         ];
       }
       (lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
-        xdg.autostart = {
-          enable = true;
-          entries = [ "${desktopEntry}/share/applications/opendeck-nix.desktop" ];
-        };
+        assertions = [
+          {
+            assertion = config.xdg.autostart.enable;
+            message = "programs.opendeck.autostart.enable requires xdg.autostart.enable = true on Linux.";
+          }
+        ];
+        xdg.autostart.entries = [ "${desktopEntry}/share/applications/opendeck-nix.desktop" ];
       })
       (lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         launchd.enable = true;

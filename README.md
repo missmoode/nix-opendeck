@@ -93,6 +93,9 @@ in
     inputs.opendeck.homeManagerModules.default
   ];
 
+  # Required for Home Manager-managed autostart on Linux.
+  xdg.autostart.enable = true;
+
   programs.opendeck = {
     enable = true;
 
@@ -486,7 +489,8 @@ programs.opendeck.settings = {
 Set `programs.opendeck.autostart.enable = true` to start OpenDeck hidden at graphical
 login. This is disabled by default. Linux uses Home Manager's XDG autostart
 functionality, taking effect at the next graphical login; macOS uses a Home Manager
-LaunchAgent.
+LaunchAgent. On Linux, you must also set `xdg.autostart.enable = true`; the module
+requires this explicitly so it does not unexpectedly activate other declared entries.
 
 Enabling this option automatically sets `settings.autolaunch = false`. OpenDeck's GUI
 autostart checkbox controls its native mechanism, so leave it disabled when managing
