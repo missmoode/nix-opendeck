@@ -8,8 +8,8 @@ let
       type = "github";
       owner = "nix-community";
       repo = "home-manager";
-      rev = "7db163b2aee7e410e396b48aed02f646d742b9b8";
-      narHash = "sha256-fXVURa0+CSCgaxLt8tmPNJq2U+fGYOwbk5j2YUe7kSc=";
+      rev = "8773bc13147634e7cbde7342487fb0ee6b16314c";
+      narHash = "sha256-FY7SCS7c+1abJPdoQfHdx0H/oWVH5HOeMYM5kRuYwd4=";
     }).outPath;
 in
 {
