@@ -8,19 +8,19 @@
 
 mkNpmOpenDeckPlugin (finalAttrs: {
   pname = "opendeck-cgiesche-homeassistant";
-  version = "3.8.4";
+  version = "3.9.0";
 
   src = fetchFromGitHub {
     owner = "cgiesche";
     repo = "streamdeck-homeassistant";
     tag = finalAttrs.version;
-    hash = "sha256-/88lcyMEjLpMYTiScr2gj6LxdGwisBva47PXqEeSG/s=";
+    hash = "sha256-029V9I8q1DiMRjgkvlOJFFcaRbr8jGJraEZsG1iTwCI=";
   };
 
   pluginId = "de.perdoctus.streamdeck.homeassistant.sdPlugin";
   pluginDir = "build/de.perdoctus.streamdeck.homeassistant.sdPlugin";
 
-  npmDepsHash = "sha256-BCvXNM9OVIsJmE/Vd/7ZE9uel1dcXrIRrpUKizIxhLI=";
+  npmDepsHash = "sha256-4aRkoZx4jjK9cBPOjB2/Rl3g1pXCfpjiOPyZQ6lzpd8=";
 
   licenseFiles = [
     "LICENSE"
