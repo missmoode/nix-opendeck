@@ -8,13 +8,13 @@
 
 mkRustOpenDeckPlugin (finalAttrs: {
   pname = "opendeck-gdwhisper-tikclock";
-  version = "1.1.0";
+  version = "1.1.1";
 
   src = fetchFromGitHub {
     owner = "GDWhisper";
     repo = "opendeck-tikclock";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-eSXQX1Og3beQM3twyheRD+rXrbT4XlJzv9cqOPmTY68=";
+    hash = "sha256-p8PcQvo9M1PsaGpB9Dlq5CH9gsgSxQVNUSp9qmT18mY=";
   };
 
   pluginId = "com.gdwhisper.tikclock.sdPlugin";
@@ -27,7 +27,7 @@ mkRustOpenDeckPlugin (finalAttrs: {
   # The manifest expects the platform-specific binary at this exact path.
   binaryInstallPath = "bin/tikclock-${stdenv.hostPlatform.rust.rustcTarget}";
 
-  cargoHash = "sha256-jiPBACRwUiVj1baSknU5TnnDFiH/E01O/SBhyALB5Vk=";
+  cargoHash = "sha256-ruKB6JQlWpbZrEsaos58yB/o19O4uNzBH4DSHchWdvQ=";
 
   licenseFiles = [
     "LICENSE"
