@@ -39,7 +39,6 @@ mkRustOpenDeckPlugin (
 
         mkdir -p "$TMPDIR/pi"
         cp -r "${finalAttrs.src}/pi/." "$TMPDIR/pi/"
-        cp "${./deno.lock}" "$TMPDIR/pi/deno.lock"
 
         cd "$TMPDIR/pi"
 
@@ -71,21 +70,13 @@ mkRustOpenDeckPlugin (
       hash = "sha256-mUX0jqxsZ6kB9NrbULSfa/2KQPHisWeWNE6Q9eOaZgI=";
     };
 
-    cargoLock = {
-      lockFile = ./Cargo.lock;
-      outputHashes = {
-        "discord-ipc-rust-0.1.4" = "sha256-6zTIJwZSxUsrma9005sfyInBcM7sk9W08+TfolUhlZY=";
-      };
-    };
+    cargoHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
     postPatch = ''
-            ln -s ${./Cargo.lock} Cargo.lock
-            ln -s ${./deno.lock} pi/deno.lock
-
-      			substituteInPlace pi/svelte.config.ts \
-      			  --replace-fail \
-      			  'adapter: adapter({ pages: "../assets/pi" }),' \
-      			  'adapter: adapter({ pages: "../assets/pi" }), version: { name: "${finalAttrs.version}" },'
+      substituteInPlace pi/svelte.config.ts \
+        --replace-fail \
+        'adapter: adapter({ pages: "../assets/pi" }),' \
+        'adapter: adapter({ pages: "../assets/pi" }), version: { name: "${finalAttrs.version}" },'
     '';
 
     nativeBuildInputs = [
@@ -137,7 +128,6 @@ mkRustOpenDeckPlugin (
         extraArgs = [
           "--flake"
           "--use-github-releases"
-          "--src-only"
         ];
       };
     };
