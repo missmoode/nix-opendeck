@@ -61,16 +61,16 @@ mkRustOpenDeckPlugin (
   in
   {
     pname = "opendeck-openactionplugins-discord";
-    version = "0.5.1";
+    version = "0.5.2";
 
     src = fetchFromGitHub {
       owner = "OpenActionPlugins";
       repo = "discord";
       tag = "v${finalAttrs.version}";
-      hash = "sha256-mUX0jqxsZ6kB9NrbULSfa/2KQPHisWeWNE6Q9eOaZgI=";
+      hash = "sha256-67OyPoSCiBV5RlP+7pokNnBJwwPbDZbb+R6Towwz6JI=";
     };
 
-    cargoHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    cargoHash = "sha256-QqWNfxG8KQDixbyFWtGv60xviB1SczvWtmc26qrs2iw=";
 
     postPatch = ''
       substituteInPlace pi/svelte.config.ts \
