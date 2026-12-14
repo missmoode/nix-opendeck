@@ -39,7 +39,6 @@ mkRustOpenDeckPlugin (
 
         mkdir -p "$TMPDIR/pi"
         cp -r "${finalAttrs.src}/pi/." "$TMPDIR/pi/"
-        cp "${./deno.lock}" "$TMPDIR/pi/deno.lock"
 
         cd "$TMPDIR/pi"
 
@@ -62,30 +61,22 @@ mkRustOpenDeckPlugin (
   in
   {
     pname = "opendeck-openactionplugins-discord";
-    version = "0.5.1";
+    version = "0.5.2";
 
     src = fetchFromGitHub {
       owner = "OpenActionPlugins";
       repo = "discord";
       tag = "v${finalAttrs.version}";
-      hash = "sha256-mUX0jqxsZ6kB9NrbULSfa/2KQPHisWeWNE6Q9eOaZgI=";
+      hash = "sha256-67OyPoSCiBV5RlP+7pokNnBJwwPbDZbb+R6Towwz6JI=";
     };
 
-    cargoLock = {
-      lockFile = ./Cargo.lock;
-      outputHashes = {
-        "discord-ipc-rust-0.1.4" = "sha256-6zTIJwZSxUsrma9005sfyInBcM7sk9W08+TfolUhlZY=";
-      };
-    };
+    cargoHash = "sha256-QqWNfxG8KQDixbyFWtGv60xviB1SczvWtmc26qrs2iw=";
 
     postPatch = ''
-            ln -s ${./Cargo.lock} Cargo.lock
-            ln -s ${./deno.lock} pi/deno.lock
-
-      			substituteInPlace pi/svelte.config.ts \
-      			  --replace-fail \
-      			  'adapter: adapter({ pages: "../assets/pi" }),' \
-      			  'adapter: adapter({ pages: "../assets/pi" }), version: { name: "${finalAttrs.version}" },'
+      substituteInPlace pi/svelte.config.ts \
+        --replace-fail \
+        'adapter: adapter({ pages: "../assets/pi" }),' \
+        'adapter: adapter({ pages: "../assets/pi" }), version: { name: "${finalAttrs.version}" },'
     '';
 
     nativeBuildInputs = [
@@ -137,7 +128,6 @@ mkRustOpenDeckPlugin (
         extraArgs = [
           "--flake"
           "--use-github-releases"
-          "--src-only"
         ];
       };
     };
