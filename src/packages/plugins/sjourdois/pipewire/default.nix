@@ -10,20 +10,20 @@
 }:
 mkRustOpenDeckPlugin (finalAttrs: {
   pname = "opendeck-sjourdois-pipewire";
-  version = "0.6.0";
+  version = "0.7.0";
 
   src = fetchFromGitHub {
     owner = "sjourdois";
     repo = "opendeck-pipewire";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-wDV55RkR6vgQOOnReXXTNwZmDegsPOyvdafNSt7fb5Q=";
+    hash = "sha256-xmWl6ejVt2RQeYMBe2XPvFKqQkbhkQ81yGrRB/zea3g=";
   };
 
   pluginId = "fr.jourdois.pipewire.sdPlugin";
   binaryName = "opendeck-pipewire";
   binaryInstallPath = "${clangStdenv.hostPlatform.rust.rustcTarget}/bin/${finalAttrs.binaryName}";
 
-  cargoHash = "sha256-FdaU6hLFQVTKTIz5xvZX1YLHabuyKrvg6ipOMteMxew=";
+  cargoHash = "sha256-JZnMmElOMNpe81gRqPSuLUwWsb+Fdmi7bQN3mgJ2OA4=";
 
   stdenv = clangStdenv;
 
