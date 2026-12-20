@@ -103,6 +103,43 @@ class HistoryTests(unittest.TestCase):
 
 
 class HookTests(unittest.TestCase):
+    def test_numeric_prefix_attr_is_quoted_in_nix_expressions(self):
+        attr = "legacyPackages.x86_64-linux.opendeck-plugins.4ndv.akp03"
+        pkg = (
+            '(builtins.getFlake (toString ./.))."legacyPackages"."x86_64-linux"'
+            '."opendeck-plugins"."4ndv"."akp03"'
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "result.json"
+            edits_file = output.with_suffix(".edits.json")
+            edits_file.write_text("[]")
+            with (
+                patch.object(
+                    package_updates,
+                    "run",
+                    side_effect=[
+                        subprocess.CompletedProcess([], 0, stdout="true"),
+                        subprocess.CompletedProcess([], 0, stdout="/nix/store/hook"),
+                    ],
+                ) as run,
+                patch.object(
+                    package_updates, "logged_build", return_value=(0, "")
+                ) as logged_build,
+            ):
+                self.assertEqual(
+                    package_updates.update_platform_deps({"attr": attr}, output), []
+                )
+            self.assertEqual(
+                run.call_args_list[0].args[-1],
+                f"let pkg = {pkg}; in pkg ? updatePlatformDeps",
+            )
+            self.assertEqual(
+                run.call_args_list[1].args[-1], f"{pkg}.updatePlatformDeps"
+            )
+            logged_build.assert_called_once_with(
+                "/nix/store/hook", attr, str(edits_file)
+            )
+
     def test_actual_hook_failure_captures_traceback(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "missing" / "result.json"

@@ -330,10 +330,11 @@ def apply_patch(pkg, root):
 def update_platform_deps(target, output):
     """Run an optional package-owned native dependency updater."""
     attr = target["attr"]
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", attr):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", attr):
         raise ValueError("unsafe flake attribute")
-    # Use Nix attribute selection, not an environment-specific package list.
-    pkg = f"(builtins.getFlake (toString ./.)).{attr}"
+    # CLI attribute paths can contain components that are not Nix identifiers.
+    attr_path = ".".join(f'"{part}"' for part in attr.split("."))
+    pkg = f"(builtins.getFlake (toString ./.)).{attr_path}"
     has_hook = run(
         "nix",
         "eval",
