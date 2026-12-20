@@ -9,16 +9,16 @@
 
 mkRustOpenDeckPlugin (finalAttrs: {
   pname = "opendeck-4ndv-akp153";
-  version = "0.11.1";
+  version = "0.12.0";
 
   src = fetchFromGitHub {
     owner = "4ndv";
     repo = "opendeck-akp153";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-PyxKmjtu9cxBAXvVHadJwtDoDu66myihBZb0rTIaCfg=";
+    hash = "sha256-7yXTFyN1ATs03JgXQUNXJ0DMxl4sfaCDJdQz6vRejTk=";
   };
 
-  cargoHash = "sha256-k9tIxMqAiHKzF9FHWCANsIz5l4dVcBQDLHo3hlweD+E=";
+  cargoHash = "sha256-z+V1ByjQWyOD0EFGiA1fTKD5d8qls28bT/mM5AB2rsU=";
 
   pluginId = "st.lynx.plugins.opendeck-akp153.sdPlugin";
   binaryName = "opendeck-akp153";
