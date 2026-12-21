@@ -12,16 +12,16 @@
 
 mkRustOpenDeckPlugin (finalAttrs: {
   pname = "opendeck-missmoode-umbriel-controls";
-  version = "0.2.1";
+  version = "0.2.2";
 
   src = fetchFromGitHub {
     owner = "missmoode";
     repo = "opendeck-umbriel-controls";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-SG++LmNwLJcky3zGiN7I9MCEkM+6BdpFkexyFnsZbqs=";
+    hash = "sha256-/6MW+XqTpkayJoT2ZVdFNgppY+mxHMJFQsrP9teAq88=";
   };
 
-  cargoHash = "sha256-CnK8WkO2oj1ciDvJtKBxMzuAu+rvkvyQas5jCKTSG7A=";
+  cargoHash = "sha256-F5x1xXAd0rQHAFSqM6BFbSbiVzV7Un8YW3pfgFU61gs=";
 
   pluginId = "dev.moode.umbriel-controls.sdPlugin";
   binaryName = "umbriel-controls";
