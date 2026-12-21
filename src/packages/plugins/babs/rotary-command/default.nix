@@ -11,16 +11,16 @@
 
 mkRustOpenDeckPlugin (finalAttrs: {
   pname = "opendeck-babs-rotary-command";
-  version = "1.1.0";
+  version = "1.1.1";
 
   src = fetchFromGitHub {
     owner = "babs";
     repo = "opendeck-plugins-rotary-command";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-0UuDiyLZv1TX/VT7LD65b4XiYwmM3xiu871PGfQVsB0=";
+    hash = "sha256-SIHs/NtwY273OIIO06xvicjt7hZ6aLLaZWqYSmSV8ME=";
   };
 
-  cargoHash = "sha256-TSdQJgdkkSfpPga+0s/kWamWR3MGZXSHR6qcwMY4438=";
+  cargoHash = "sha256-QyCu9wp3a+UtwFnKHEnhUJl0QF3VVO+RDDY1uxr5vqM=";
 
   pluginId = "info.degois.damien.opendeck.plugins.rotary-command.sdPlugin";
   binaryName = "opendeck-rotary-generic";
