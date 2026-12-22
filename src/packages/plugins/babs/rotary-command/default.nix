@@ -42,7 +42,6 @@ mkRustOpenDeckPlugin (finalAttrs: {
       --prefix PATH : "${lib.makeBinPath [ bash ]}"
   '';
 
-  # Upstream currently doesn't include a license.
   licenseFiles = [ "LICENSE" ];
 
   meta = {
@@ -51,8 +50,6 @@ mkRustOpenDeckPlugin (finalAttrs: {
     license = lib.licenses.mit;
     platforms = lib.platforms.linux ++ [ "aarch64-darwin" ];
   };
-
-  passthru.publishToCache = false;
 
   passthru.updateScript = nix-update-script {
     extraArgs = [
