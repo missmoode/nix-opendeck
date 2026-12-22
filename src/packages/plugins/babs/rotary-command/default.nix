@@ -43,7 +43,7 @@ mkRustOpenDeckPlugin (finalAttrs: {
   '';
 
   # Upstream currently doesn't include a license.
-  licenseFiles = null;
+  licenseFiles = [ "LICENSE" ];
 
   meta = {
     description = "Execute custom shell commands using Stream Deck rotary encoders";
