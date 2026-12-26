@@ -1,7 +1,7 @@
 Subject: Define shared plugin sources, paths and ownership
 
 diff --git a/src-tauri/src/plugins/mod.rs b/src-tauri/src/plugins/mod.rs
-index 7f0aec4..1c3abd5 100644
+index 1d8cd4a..d47d73a 100644
 --- a/src-tauri/src/plugins/mod.rs
 +++ b/src-tauri/src/plugins/mod.rs
 @@ -1,5 +1,6 @@

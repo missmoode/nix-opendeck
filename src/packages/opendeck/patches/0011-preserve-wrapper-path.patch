@@ -1,13 +1,13 @@
 Subject: Preserve Nix runtime paths when importing the login-shell environment
 
 diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
-index ba2ebc2..2717e7c 100644
+index 23615b1..3699c9d 100644
 --- a/src-tauri/src/main.rs
 +++ b/src-tauri/src/main.rs
-@@ -56,10 +56,35 @@ fn hide_window(app: &AppHandle) -> Result<(), tauri::Error> {
+@@ -59,10 +59,35 @@ fn hide_window(app: &AppHandle) -> Result<(), tauri::Error> {
  	Ok(())
  }
-
+ 
 -#[tokio::main]
 -async fn main() {
 +fn main() {
@@ -40,13 +40,13 @@ index ba2ebc2..2717e7c 100644
 +			}
 +		}
 +	}
-
+ 
  	#[cfg(target_os = "linux")]
  	// SAFETY: std::env::set_var can cause race conditions in multithreaded contexts. We have not spawned any other threads at this point.
-@@ -68,6 +93,11 @@ async fn main() {
+@@ -71,6 +96,11 @@ async fn main() {
  		std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
  	}
-
+ 
 +	run_app();
 +}
 +

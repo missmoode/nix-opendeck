@@ -1,10 +1,10 @@
 Subject: Preserve encoder resource paths in saved profiles
 
 diff --git a/src-tauri/src/store/simplified_profile.rs b/src-tauri/src/store/simplified_profile.rs
-index 0b3b129..27cff82 100644
+index 4b62ffc..df44252 100644
 --- a/src-tauri/src/store/simplified_profile.rs
 +++ b/src-tauri/src/store/simplified_profile.rs
-@@ -138,6 +138,11 @@ impl From<ActionInstance> for DiskActionInstance {
+@@ -144,6 +144,11 @@ impl From<ActionInstance> for DiskActionInstance {
  		}
  		value.action.icon = normalise_path(&value.action.icon);
  		value.action.property_inspector = normalise_path(&value.action.property_inspector);
@@ -16,7 +16,7 @@ index 0b3b129..27cff82 100644
  
  		Self {
  			context: disk_context,
-@@ -195,6 +200,14 @@ impl DiskActionInstance {
+@@ -201,6 +206,14 @@ impl DiskActionInstance {
  		}
  		action.icon = reconstruct_path(&action.icon);
  		action.property_inspector = reconstruct_path(&action.property_inspector);

@@ -1,6 +1,7 @@
 Subject: Guard managed plugin operations and preserve effective-source lifecycle data
 
 diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/frontend/plugins.rs
+index 32564ed..ba2470b 100644
 --- a/src-tauri/src/events/frontend/plugins.rs
 +++ b/src-tauri/src/events/frontend/plugins.rs
 @@ -1,5 +1,6 @@
@@ -10,7 +11,7 @@ diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/fro
  use crate::plugins::{SpawnRequest, deactivate_plugin, initialise_plugin};
  use crate::shared::{config_dir, log_dir};
  use crate::store::profiles::{acquire_locks, get_instance};
-@@ -94,10 +95,12 @@ pub async fn install_plugin
+@@ -89,10 +90,12 @@ pub async fn install_plugin(app: AppHandle, url: Option<String>, file: Option<St
  		},
  	};
  
@@ -24,7 +25,7 @@ diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/fro
  
  	if actual.exists() {
  		let _ = fs::create_dir_all(config_dir.join("temp")).await;
-@@ -109,14 +112,25 @@ pub async fn install_plugin
+@@ -104,15 +107,26 @@ pub async fn install_plugin(app: AppHandle, url: Option<String>, file: Option<St
  	if let Err(error) = crate::zip_extract::extract(std::io::Cursor::new(bytes), &config_dir.join("plugins"), Some(&id)) {
  		log::error!("Failed to unzip file: {}", error);
  		let _ = fs::rename(&temp, &actual).await;
@@ -32,6 +33,7 @@ diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/fro
 +		if let Some(plugin) = sources::resolve_plugin(&id) {
 +			let _ = initialise_plugin(plugin.path, tx).await;
 +		}
+ 		send_will_appear(&id).await;
  		return Err(anyhow::Error::from(error).into());
  	}
 -	if let Err(error) = initialise_plugin(actual.clone(), tx.clone()).await {
@@ -50,10 +52,10 @@ diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/fro
 +		if let Some(plugin) = sources::resolve_plugin(&id) {
 +			let _ = initialise_plugin(plugin.path, tx).await;
 +		}
+ 		send_will_appear(&id).await;
  		return Err(error.into());
  	}
- 	let _ = fs::remove_dir_all(config_dir.join("temp")).await;
-@@ -129,8 +143,13 @@ pub async fn remove_plugin
+@@ -130,8 +144,13 @@ pub async fn install_plugin(app: AppHandle, url: Option<String>, file: Option<St
  
  #[command]
  pub async fn remove_plugin(app: AppHandle, id: String) -> Result<(), Error> {
@@ -68,7 +70,7 @@ diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/fro
  	drop(locks);
  
  	for context in all {
-@@ -138,7 +157,7 @@ pub async fn remove_plugin(app: AppHandle, id: String) -> Result<(), Error> {
+@@ -139,7 +158,7 @@ pub async fn remove_plugin(app: AppHandle, id: String) -> Result<(), Error> {
  	}
  
  	deactivate_plugin(&app, &id).await?;
@@ -77,7 +79,7 @@ diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/fro
  		return Err(anyhow::Error::from(error).into());
  	}
  
-@@ -147,7 +166,12 @@ pub async fn remove_plugin(app: AppHandle, id: String) -> Result<(), Error> {
+@@ -148,7 +167,12 @@ pub async fn remove_plugin(app: AppHandle, id: String) -> Result<(), Error> {
  		category.actions.retain(|v| v.plugin != id);
  	}
  	categories.retain(|_, v| !v.actions.is_empty());
@@ -90,7 +92,7 @@ diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/fro
  	let _ = fs::remove_file(log_dir().join("plugins").join(format!("{id}.log"))).await;
  	let _ = fs::remove_file(config_dir().join("settings").join(format!("{id}.json"))).await;
  
-@@ -156,9 +180,27 @@ pub async fn remove_plugin(app: AppHandle, id: String) -> Result<(), Error> {
+@@ -169,14 +193,33 @@ async fn send_will_appear(id: &str) {
  
  #[command]
  pub async fn reload_plugin(app: AppHandle, id: String) {
@@ -117,9 +119,7 @@ diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/fro
 -	let _ = initialise_plugin(config_dir().join("plugins").join(&id), tx).await;
 +	let _ = initialise_plugin(plugin.path, tx).await;
  
- 	let locks = acquire_locks().await;
- 	let all = locks.profile_stores.all_from_plugin(&id);
-@@ -171,6 +213,7 @@ pub async fn reload_plugin(app: AppHandle, id: String) {
+ 	send_will_appear(&id).await;
  
  	if let Some(window) = app.get_webview_window("main") {
  		let _ = window.emit("plugin_reloaded", &id);
@@ -128,6 +128,7 @@ diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/fro
  }
  
 diff --git a/src/components/ActionList.svelte b/src/components/ActionList.svelte
+index 255a5d8..f172c10 100644
 --- a/src/components/ActionList.svelte
 +++ b/src/components/ActionList.svelte
 @@ -10,6 +10,8 @@

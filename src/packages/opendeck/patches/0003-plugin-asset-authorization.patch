@@ -1,7 +1,7 @@
 Subject: Authorize config, symlinked user and effective package assets narrowly
 
 diff --git a/src-tauri/src/plugins/webserver.rs b/src-tauri/src/plugins/webserver.rs
-index 95097e3..abb185f 100644
+index f7099c5..4d9768d 100644
 --- a/src-tauri/src/plugins/webserver.rs
 +++ b/src-tauri/src/plugins/webserver.rs
 @@ -14,6 +14,138 @@ fn mime(extension: &str) -> String {
@@ -143,7 +143,7 @@ index 95097e3..abb185f 100644
  /// Start a simple webserver to serve files of plugins that run in a browser environment.
  pub async fn init_webserver(prefix: PathBuf) {
  	let prefix = prefix.canonicalize().unwrap();
-@@ -38,16 +170,16 @@ pub async fn init_webserver(prefix: PathBuf) {
+@@ -42,16 +174,16 @@ pub async fn init_webserver(prefix: PathBuf) {
  		}
  		#[cfg(target_os = "windows")]
  		let url = url[1..].replace('/', "\\");
@@ -163,7 +163,7 @@ index 95097e3..abb185f 100644
  			let _ = request.respond(Response::empty(403));
  			continue;
  		}
-@@ -67,9 +199,7 @@ pub async fn init_webserver(prefix: PathBuf) {
+@@ -71,9 +203,7 @@ pub async fn init_webserver(prefix: PathBuf) {
  		// Instead, we have to inject a replacement window.open implementation that creates an IFrame element
  		// and requests the Svelte frontend to maximise the property inspector.
  
@@ -174,7 +174,7 @@ index 95097e3..abb185f 100644
  			let mut content = tokio::fs::read_to_string(path).await.unwrap_or_default();
  			content += r#"
  				<div id="opendeck_iframe_container" style="position: absolute; z-index: 100; top: 0; left: 0; width: 100%; height: 100%; display: none;"></div>
-@@ -143,9 +273,7 @@ pub async fn init_webserver(prefix: PathBuf) {
+@@ -147,9 +277,7 @@ pub async fn init_webserver(prefix: PathBuf) {
  				value: "text/html".parse().unwrap(),
  			});
  			let _ = request.respond(response);
@@ -185,7 +185,7 @@ index 95097e3..abb185f 100644
  			let mut content = tokio::fs::read_to_string(path).await.unwrap_or_default();
  			content = format!("<script>window.opener ??= window.parent;</script>{content}");
  
-@@ -157,7 +285,7 @@ pub async fn init_webserver(prefix: PathBuf) {
+@@ -161,7 +289,7 @@ pub async fn init_webserver(prefix: PathBuf) {
  			});
  			let _ = request.respond(response);
  		} else {
@@ -194,7 +194,7 @@ index 95097e3..abb185f 100644
  				Some(extension) => extension.to_string_lossy().into_owned(),
  				None => "html".to_owned(),
  			});
-@@ -168,12 +296,12 @@ pub async fn init_webserver(prefix: PathBuf) {
+@@ -172,12 +300,12 @@ pub async fn init_webserver(prefix: PathBuf) {
  			};
  
  			if mime_type.starts_with("text/") || mime_type == "image/svg+xml" {

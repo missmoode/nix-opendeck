@@ -13,6 +13,7 @@
 
   deno,
   pkg-config,
+  aws-lc,
   libgit2,
   zstd,
 
@@ -78,21 +79,18 @@ rustPlatform.buildRustPackage (
   {
     pname = "opendeck-core";
 
-    version = "2.14.3";
+    version = "2.14.4";
 
     src = fetchFromGitHub {
       owner = "nekename";
       repo = "OpenDeck";
       tag = "v${finalAttrs.version}";
-      hash = "sha256-yOfVDbIcfv1NOXpD7Vw4FjkNojRtWWdRM62Cr5XAFRg=";
+      hash = "sha256-qhtmeSicXxCphYY+f2ti+Sgr+cQgINJlXyV/9tAAp+8=";
     };
 
     patches = [
       # Define shared source resolution and ownership before their consumers.
       ./patches/0001-plugin-source-helpers.patch
-
-      # Permit already-executable plugins in immutable locations.
-      ./patches/0002-read-only-plugin-executables.patch
 
       # Authorize plugin assets using lexical roots and canonical containment.
       ./patches/0003-plugin-asset-authorization.patch
@@ -185,7 +183,7 @@ rustPlatform.buildRustPackage (
       ''}
     '';
 
-    cargoHash = "sha256-6noBhzE7CQli5lQoUYMuL0i4SeQHM8O9aBaYDCZ59ic=";
+    cargoHash = "sha256-y7U3YOceexRoYOCSrTnk29sm/X9PiZHGUbV/KBqxJjo=";
 
     cargoRoot = "src-tauri";
     buildAndTestSubdir = finalAttrs.cargoRoot;
@@ -241,6 +239,7 @@ rustPlatform.buildRustPackage (
     '';
 
     buildInputs = [
+      aws-lc
       libgit2
       zstd
     ]
