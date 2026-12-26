@@ -781,8 +781,7 @@ compatibility with Nix installations.
 
 These patches:
 
-- Support symlinked plugins in the immutable Nix store, including their assets and
-  executable permissions.
+- Support symlinked plugins in the immutable Nix store, including their assets.
 - Load bundled plugins directly from package resources without copying them into the
   user's plugin directory, while protecting managed plugins from GUI modification and
   excluding them from automatic graphical-store update checks.

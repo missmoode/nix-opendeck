@@ -1,24 +1,25 @@
 Subject: List effective plugins and skip GUI update checks for managed sources
 
 diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/frontend/plugins.rs
+index ba2470b..04baee0 100644
 --- a/src-tauri/src/events/frontend/plugins.rs
 +++ b/src-tauri/src/events/frontend/plugins.rs
 @@ -1,6 +1,6 @@
  use super::Error;
-
+ 
 -use crate::plugins::sources;
 +use crate::plugins::sources::{self, PluginManagement};
  use crate::plugins::{SpawnRequest, deactivate_plugin, initialise_plugin};
  use crate::shared::{config_dir, log_dir};
  use crate::store::profiles::{acquire_locks, get_instance};
-@@ -19,42 +19,27 @@ pub struct PluginInfo {
+@@ -19,37 +19,27 @@ pub struct PluginInfo {
  	version: String,
  	has_settings_interface: bool,
  	builtin: bool,
 +	gui_managed: bool,
  	registered: bool,
  }
-
+ 
  #[command]
 -pub async fn list_plugins(app: AppHandle) -> Result<Vec<PluginInfo>, Error> {
 +pub async fn list_plugins() -> Result<Vec<PluginInfo>, Error> {
@@ -34,14 +35,9 @@ diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/fro
 -		Ok(Ok(entries)) => entries.flatten().map(|x| x.file_name().to_str().unwrap().to_owned()).collect(),
 -		_ => vec![],
 -	};
-
+ 
 -	while let Ok(Some(entry)) = entries.next_entry().await {
--		let path = match entry.metadata().await.unwrap().is_symlink() {
--			true => fs::read_link(entry.path()).await.unwrap(),
--			false => entry.path(),
--		};
--		let metadata = fs::metadata(&path).await.unwrap();
--		if metadata.is_dir() {
+-		if let Ok(Some(path)) = crate::plugins::resolve_plugin_entry(&entry.path()) {
 -			let id = path.file_name().unwrap().to_str().unwrap().to_owned();
 -			let Ok(manifest) = crate::plugins::manifest::read_manifest(&path) else {
 -				continue;
@@ -63,7 +59,30 @@ diff --git a/src-tauri/src/events/frontend/plugins.rs b/src-tauri/src/events/fro
  				registered: registered.contains(&id),
  				id,
  			});
+diff --git a/src-tauri/src/plugins/mod.rs b/src-tauri/src/plugins/mod.rs
+index 0cb9c7a..920137d 100644
+--- a/src-tauri/src/plugins/mod.rs
++++ b/src-tauri/src/plugins/mod.rs
+@@ -409,17 +409,6 @@ pub async fn deactivate_plugins() {
+ 	}
+ }
+ 
+-/// Resolve an entry of the plugins directory to the plugin folder it refers to, following a symlink relative to the plugins directory.
+-/// Returns `Ok(None)` if the entry is not a directory, and an error if it or its symlink target cannot be read.
+-pub fn resolve_plugin_entry(entry: &path::Path) -> std::io::Result<Option<path::PathBuf>> {
+-	let path = if fs::symlink_metadata(entry)?.is_symlink() {
+-		entry.parent().unwrap_or_else(|| path::Path::new(".")).join(fs::read_link(entry)?)
+-	} else {
+-		entry.to_owned()
+-	};
+-	Ok(fs::metadata(&path)?.is_dir().then_some(path))
+-}
+-
+ /// Initialise effective user, Home Manager and package plugin sources.
+ pub fn initialise_plugins() {
+ 	tokio::spawn(init_websocket_server());
 diff --git a/src/components/PluginManager.svelte b/src/components/PluginManager.svelte
+index 0dc3450..4aae98d 100644
 --- a/src/components/PluginManager.svelte
 +++ b/src/components/PluginManager.svelte
 @@ -196,7 +196,7 @@

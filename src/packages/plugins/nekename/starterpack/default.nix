@@ -13,21 +13,21 @@
 }:
 mkRustOpenDeckPlugin (finalAttrs: {
   pname = "opendeck-nekename-starterpack";
-  version = "2.14.3";
+  version = "2.14.4";
 
   src = fetchFromGitHub {
     owner = "nekename";
     repo = "OpenDeck";
     tag = "v${finalAttrs.version}";
     rootDir = "plugins/com.amansprojects.starterpack.sdPlugin";
-    hash = "sha256-DP7joRy3kDQQfZUayJ4pcDo6xn9tvJYNgCVSS/UkXWo=";
+    hash = "sha256-dUbmDVYwAj7911ReQqqe4vROWbaoWpNM4RIzVfidpNA=";
   };
 
   pluginId = "com.amansprojects.starterpack.sdPlugin";
   binaryName = "opendeck-starterpack";
   binaryInstallPath = "${stdenv.hostPlatform.rust.rustcTarget}/bin/${finalAttrs.binaryName}";
 
-  cargoHash = "sha256-maCwWfZzsko2t4BtwJJiIBqK4lZYuUZgz4MR7YvWAy4=";
+  cargoHash = "sha256-ljCqfIatnrKwiSFOyAVASeroZWjexP1Md5s/0Oo2hv0=";
 
   licenseFiles = [
     (fetchurl {
